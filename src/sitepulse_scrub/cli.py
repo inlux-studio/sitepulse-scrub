@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import __version__
 from .batch_compliance import audit_path, batch_scrub_directory, to_sarif_210
+from .dxf_scrubber import scrub_dxf_file
 from .eval_runner import evaluate_predictions, load_jsonl, load_open_tasks, run_demo_benchmark
 from .exif_stripper import strip_jpeg_file
 from .ifc_scrubber import scrub_ifc_file, scrub_ifc_text
@@ -64,6 +65,13 @@ def main(argv: list[str] | None = None) -> int:
     p_ifc.add_argument("--policy", type=Path, default=None)
     p_ifc.add_argument("--keep-gps", action="store_true", help="Keep IFCSITE DMS GPS coordinates.")
     p_ifc.add_argument("--keep-project", action="store_true", help="Keep IFCPROJECT/IFCBUILDING titles.")
+
+    # scrub-dxf
+    p_dxf = sub.add_parser("scrub-dxf", help="Deterministically scrub AutoCAD ASCII .DXF header vars, XREF paths, title-block ATTRIBs & text PII (0 geometry loss).")
+    p_dxf.add_argument("src", type=Path)
+    p_dxf.add_argument("-o", "--out", type=Path, default=None)
+    p_dxf.add_argument("--policy", type=Path, default=None)
+    p_dxf.add_argument("--keep-attribs", action="store_true", help="Keep title-block ATTRIB tag values.")
 
     # redact-cad (Pro)
     p_cad = sub.add_parser("redact-cad", help="[Pro] Deep-redact a CAD PDF (title block + PE seals + 0-text raster rebuild).")
@@ -164,6 +172,17 @@ def main(argv: list[str] | None = None) -> int:
                 policy=pol,
                 scrub_gps=not args.keep_gps,
                 scrub_project=not args.keep_project,
+            )
+            _dump(res)
+            return 0 if res["verified_clean"] else 2
+
+        if args.cmd == "scrub-dxf":
+            pol = load_policy(args.policy)
+            res = scrub_dxf_file(
+                args.src,
+                args.out,
+                policy=pol,
+                scrub_titleblock_attribs=not args.keep_attribs,
             )
             _dump(res)
             return 0 if res["verified_clean"] else 2

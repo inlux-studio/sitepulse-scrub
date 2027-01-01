@@ -13,6 +13,7 @@ from typing import Any
 from . import __version__
 from .batch_compliance import audit_path, batch_scrub_directory
 from .binary_audit import audit_file
+from .dxf_scrubber import scrub_dxf_file, scrub_dxf_text
 from .eval_runner import evaluate_predictions, load_open_tasks, run_demo_benchmark
 from .exif_stripper import strip_jpeg_file
 from .ifc_scrubber import audit_ifc_text, scrub_ifc_file, scrub_ifc_text
@@ -105,6 +106,26 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
         "annotations": {"title": "Scrub IFC / Revit BIM Metadata & GPS", "readOnlyHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "scrub_dxf_cad",
+        "description": (
+            "Free local AutoCAD / Civil 3D ASCII .DXF privacy scrubber. Strips $PROJECTNAME, $LASTSAVEDBY, "
+            "XREF/image workstation paths, title-block ATTRIB tags, and PII/GPS inside TEXT/MTEXT while "
+            "preserving 100% of CAD vector geometry (LINE, LWPOLYLINE, CIRCLE, ARC, DIMENSION) and layers."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_path": {"type": "string", "description": "Optional local .dxf file path to scrub."},
+                "dst_path": {"type": "string", "description": "Optional output .dxf path (defaults to in-place when src_path is given)."},
+                "dxf_text": {"type": "string", "description": "Optional raw ASCII DXF snippet when scrubbing inline."},
+                "scrub_titleblock_attribs": {"type": "boolean", "default": True},
+                "custom_entities": {"type": "array", "items": {"type": "string"}},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Scrub AutoCAD DXF Paths, Attribs & PII", "readOnlyHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "eval_aec_benchmark",
@@ -353,6 +374,25 @@ class SitePulseMCPHandler:
                     return self._wrap({"error": "Provide either src_path or ifc_text"}, is_error=True)
                 return self._wrap(
                     scrub_ifc_text(raw_ifc, policy=pol, scrub_gps=scrub_gps, scrub_project=scrub_project)
+                )
+
+            if name == "scrub_dxf_cad":
+                pol = ScrubPolicy(custom_entities=list(args.get("custom_entities") or []))
+                scrub_attribs = bool(args.get("scrub_titleblock_attribs", True))
+                if args.get("src_path"):
+                    return self._wrap(
+                        scrub_dxf_file(
+                            args["src_path"],
+                            args.get("dst_path"),
+                            policy=pol,
+                            scrub_titleblock_attribs=scrub_attribs,
+                        )
+                    )
+                raw_dxf = str(args.get("dxf_text") or "")
+                if not raw_dxf:
+                    return self._wrap({"error": "Provide either src_path or dxf_text"}, is_error=True)
+                return self._wrap(
+                    scrub_dxf_text(raw_dxf, policy=pol, scrub_titleblock_attribs=scrub_attribs)
                 )
 
             if name == "eval_aec_benchmark":

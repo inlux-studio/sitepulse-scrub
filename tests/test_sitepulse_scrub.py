@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comprehensive test suite for `sitepulse-scrub` (SitePulse Guard & Eval v0.2.0).
+"""Comprehensive test suite for `sitepulse-scrub` (SitePulse Guard & Eval v0.3.0).
 
 Runs on bare Python 3.12 stdlib (`python tests/test_sitepulse_scrub.py`) OR pytest,
 and runs additional `[cad]`/`[vision]` tests when those optional libraries are present.
@@ -22,6 +22,7 @@ if str(SRC_DIR) not in sys.path:
 
 from sitepulse_scrub.batch_compliance import audit_path, batch_scrub_directory, to_sarif_210
 from sitepulse_scrub.binary_audit import audit_file, inspect_jpeg_binary_markers, inspect_mp4_binary, inspect_pdf_binary
+from sitepulse_scrub.dxf_scrubber import audit_dxf_text, scrub_dxf_file, scrub_dxf_text
 from sitepulse_scrub.ed25519_verify import verify_ed25519
 from sitepulse_scrub.eval_runner import run_demo_benchmark
 from sitepulse_scrub.exif_stripper import strip_jpeg_bytes
@@ -196,8 +197,8 @@ def test_eval_demo_and_mcp_stdio_subprocess() -> None:
     resps = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
     assert len(resps) == 5
     assert resps[0]["result"]["serverInfo"]["name"] == "sitepulse-guard-eval-mcp"
-    assert resps[0]["result"]["serverInfo"]["version"] == "0.2.0"
-    assert len(resps[1]["result"]["tools"]) == 9
+    assert resps[0]["result"]["serverInfo"]["version"] == "0.3.0"
+    assert len(resps[1]["result"]["tools"]) == 10
     assert resps[2]["result"]["structuredContent"]["verified_clean"] is True
     assert resps[3]["result"]["structuredContent"]["oracle_reference_score"] == 1.0
     # Unlicensed Pro call must return PRO_LICENSE_REQUIRED
@@ -209,7 +210,7 @@ def test_eval_demo_and_mcp_stdio_subprocess() -> None:
         [sys.executable, "-m", "sitepulse_scrub", "--version"],
         capture_output=True, text=True, env=env, timeout=15, check=True,
     )
-    assert "0.2.0" in ver_proc.stdout
+    assert "0.3.0" in ver_proc.stdout
 
 
 def test_batch_compliance_sarif_and_certificate() -> None:
@@ -291,6 +292,46 @@ def test_ifc_bim_step_audit_and_scrub() -> None:
         assert audit_file(dst)["clean"] is True
 
 
+def test_dxf_cad_audit_and_scrub() -> None:
+    sample_dxf = (
+        "0\nSECTION\n2\nHEADER\n"
+        "9\n$PROJECTNAME\n1\nMetroBridge_Pier7_DOT\n"
+        "9\n$LASTSAVEDBY\n1\njane.doe\n"
+        "9\n$HYPERLINKBASE\n1\nC:\\Users\\jsmith\\Projects\\Pier7\\\n"
+        "0\nENDSEC\n"
+        "0\nSECTION\n2\nBLOCKS\n"
+        "0\nBLOCK\n2\nXREF_SITE\n1\nC:\\Users\\jsmith\\ClientX\\MasterSurvey.dwg\n0\nENDBLK\n"
+        "0\nENDSEC\n"
+        "0\nSECTION\n2\nENTITIES\n"
+        "0\nLINE\n8\nS-BEAM\n10\n0.0\n20\n0.0\n11\n12000.0\n21\n0.0\n"
+        "0\nCIRCLE\n8\nS-COL\n10\n6000.0\n20\n0.0\n40\n600.0\n"
+        "0\nTEXT\n8\nA-ANNO\n1\nContact jane.doe@apexcivil.com GPS 37.774929, -122.419416\n"
+        "0\nATTRIB\n8\nTITLEBLK\n1\nApex Civil Consultants LLC\n2\nCLIENT\n"
+        "0\nATTRIB\n8\nTITLEBLK\n1\nJane Doe, PE #99412\n2\nPE_NAME\n"
+        "0\nENDSEC\n0\nEOF\n"
+    )
+    pre = audit_dxf_text(sample_dxf)
+    assert len(pre) >= 6, pre
+
+    res = scrub_dxf_text(sample_dxf)
+    assert res["verified_clean"] is True, res
+    assert res["remaining_leaks"] == 0
+    assert res["geometry_entities_preserved"] == 2
+    out = res["scrubbed_dxf"]
+    assert "jsmith" not in out and "jane.doe@apexcivil.com" not in out
+    assert "Apex Civil Consultants" not in out and "37.774929" not in out
+    assert "12000.0" in out and "S-BEAM" in out and "CIRCLE" in out and "600.0" in out
+
+    with tempfile.TemporaryDirectory() as td:
+        src = Path(td) / "pier7_raw.dxf"
+        dst = Path(td) / "pier7_clean.dxf"
+        src.write_text(sample_dxf, encoding="utf-8")
+        assert audit_file(src)["clean"] is False
+        fres = scrub_dxf_file(src, dst)
+        assert fres["verified_clean"] is True
+        assert audit_file(dst)["clean"] is True
+
+
 def test_package_zero_leak_18_rules() -> None:
     hits = []
     for p in PKG_ROOT.rglob("*"):
@@ -315,6 +356,7 @@ if __name__ == "__main__":
         test_eval_demo_and_mcp_stdio_subprocess,
         test_batch_compliance_sarif_and_certificate,
         test_ifc_bim_step_audit_and_scrub,
+        test_dxf_cad_audit_and_scrub,
         test_package_zero_leak_18_rules,
     ]
     for fn in tests:

@@ -9,7 +9,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .binary_audit import IFC_EXTS, IMAGE_EXTS, PDF_EXTS, TEXT_EXTS, VIDEO_EXTS, audit_file
+from . import __version__
+from .binary_audit import DXF_EXTS, IFC_EXTS, IMAGE_EXTS, PDF_EXTS, TEXT_EXTS, VIDEO_EXTS, audit_file
+from .dxf_scrubber import scrub_dxf_file
 from .exif_stripper import strip_jpeg_file
 from .ifc_scrubber import scrub_ifc_file
 from .licensing import FREE_AUDIT_FILE_LIMIT, UPGRADE_URL, require_entitlement, verify_license
@@ -17,7 +19,7 @@ from .rules import ScrubPolicy
 from .text_scrubber import scrub_text_file
 
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", ".venv", "node_modules"}
-SUPPORTED_EXTS = IMAGE_EXTS | PDF_EXTS | VIDEO_EXTS | IFC_EXTS | TEXT_EXTS
+SUPPORTED_EXTS = IMAGE_EXTS | PDF_EXTS | VIDEO_EXTS | IFC_EXTS | DXF_EXTS | TEXT_EXTS
 
 
 def _collect_files(target: Path) -> list[Path]:
@@ -116,7 +118,7 @@ def to_sarif_210(audit_report: dict[str, Any]) -> dict[str, Any]:
                     "driver": {
                         "name": "SitePulse Guard",
                         "informationUri": "https://starter.sitepulsefoundry.com/",
-                        "version": "0.1.0",
+                        "version": __version__,
                         "rules": [
                             {"id": rid, "shortDescription": {"text": f"SitePulse AEC Privacy Gate ({rid})"}}
                             for rid in sorted(rule_ids)
@@ -249,6 +251,9 @@ def batch_scrub_directory(
         elif ext in IFC_EXTS:
             info = scrub_ifc_file(fp, dst, policy=pol)
             processed.append({"file": str(rel), "action": "scrub_ifc_bim", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
+        elif ext in DXF_EXTS:
+            info = scrub_dxf_file(fp, dst, policy=pol)
+            processed.append({"file": str(rel), "action": "scrub_dxf_cad", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
         elif ext in TEXT_EXTS:
             info = scrub_text_file(fp, dst, policy=pol)
             processed.append({"file": str(rel), "action": "scrub_text", "ok": info["verified_clean"], "redactions": info["total_redactions"]})

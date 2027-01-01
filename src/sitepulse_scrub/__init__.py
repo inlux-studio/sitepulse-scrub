@@ -6,7 +6,7 @@ native JSON-RPC 2.0 Model Context Protocol (MCP) stdio server.
 """
 from __future__ import annotations
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 __brand__ = "SitePulse by INLUX"
 
 from .binary_audit import (
@@ -15,6 +15,7 @@ from .binary_audit import (
     inspect_mp4_binary,
     inspect_pdf_binary,
 )
+from .dxf_scrubber import audit_dxf_text, scrub_dxf_file, scrub_dxf_text
 from .exif_stripper import strip_jpeg_bytes, strip_jpeg_file
 from .ifc_scrubber import audit_ifc_text, scrub_ifc_file, scrub_ifc_text
 from .licensing import LicenseStatus, verify_license
@@ -26,6 +27,7 @@ __all__ = [
     "__brand__",
     "LicenseStatus",
     "ScrubPolicy",
+    "audit_dxf_text",
     "audit_file",
     "audit_ifc_text",
     "audit_text_leaks",
@@ -33,6 +35,8 @@ __all__ = [
     "inspect_mp4_binary",
     "inspect_pdf_binary",
     "load_policy",
+    "scrub_dxf_file",
+    "scrub_dxf_text",
     "scrub_ifc_file",
     "scrub_ifc_text",
     "scrub_text",
