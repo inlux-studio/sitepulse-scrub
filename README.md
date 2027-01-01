@@ -1,8 +1,17 @@
 # `sitepulse-scrub` — SitePulse Guard & Eval by INLUX (`v0.4.0` / Platform `v3.7`)
 
+[![Glama MCP Server](https://glama.ai/mcp/servers/inlux-studio/sitepulse-scrub/badges/card.svg)](https://glama.ai/mcp/servers/inlux-studio/sitepulse-scrub)
+
 > **100% Zero-Upload 6-in-1 In-Browser Engine (Multi-PDF Batch CAD Redactor + AutoCAD `.DXF` + Revit `.IFC` + LandXML `.xml` Survey Coordinate Shifter + Binary `.DWG`/`.RVT` Forensic Auditor + JPEG EXIF) + Zero-Dependency AEC/Civil AI Privacy CLI, 12-Tool Local MCP Server & Deterministic Civil VLM Eval Harness.**
 
 Stop leaking GPS coordinates, State Plane / UTM survey origins, project owner titles, protruding red/blue PE seals, AutoCAD `XREF` paths & title-block `ATTRIB` tags, Revit `BasicFileInfo` usernames & Central Model paths, `IFCSITE` DMS coordinates, worker faces, or contract IDs when feeding construction photos, CAD PDFs, `.dxf`/`.dwg` drawings, BIM `.ifc`/`.rvt` models, LandXML terrain surveys, and field RFI logs into ChatGPT, Claude, Gemini, or custom VLMs.
+
+## Try & Inspect on Glama MCP Directory
+
+Browse all 12 tools, inspect schemas, verify security/quality scores, and test SitePulse Guard before installing locally via our verified [Glama MCP Server Listing](https://glama.ai/mcp/servers/inlux-studio/sitepulse-scrub) and [Glama Remote MCP Connector](https://glama.ai/mcp/connectors/com.sitepulsefoundry.starter/sitepulse-guard-eval):
+
+- Inspect all tool definitions and parameters (`audit_aec_asset`, `scrub_ifc_bim`, `scrub_dxf_cad`, `scrub_landxml_survey`, `audit_cad_binary_metadata`, `strip_image_metadata`, `scrub_aec_text`, `eval_aec_benchmark`, and Pro CAD/photo redaction tools)
+- Connect instantly to the hosted zero-install Streamable HTTP endpoint (`https://starter.sitepulsefoundry.com/mcp`) or run 100% air-gapped via local stdio (`pip install sitepulse-scrub`)
 
 - **Try in 3 Seconds — Zero-Upload Browser Multi-PDF CAD Redactor & Batch ZIP (0 bytes uploaded)**: [https://starter.sitepulsefoundry.com/#cad-redactor](https://starter.sitepulsefoundry.com/#cad-redactor)
 - **NEW in v0.4.0 / v3.7 — Zero-Upload LandXML Civil Survey & Terrain Coordinate Shifter (0.0m distortion)**: [https://starter.sitepulsefoundry.com/#landxml-scrubber](https://starter.sitepulsefoundry.com/#landxml-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/landxml-survey-redaction/))
