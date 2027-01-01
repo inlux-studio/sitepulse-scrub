@@ -198,8 +198,9 @@ def test_eval_demo_and_mcp_stdio_subprocess() -> None:
     )
     resps = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
     assert len(resps) == 5
+    from sitepulse_scrub import __version__ as pkg_ver
     assert resps[0]["result"]["serverInfo"]["name"] == "sitepulse-guard-eval-mcp"
-    assert resps[0]["result"]["serverInfo"]["version"] == "0.4.0"
+    assert resps[0]["result"]["serverInfo"]["version"] == pkg_ver
     assert len(resps[1]["result"]["tools"]) == 12
     assert resps[2]["result"]["structuredContent"]["verified_clean"] is True
     assert resps[3]["result"]["structuredContent"]["oracle_reference_score"] == 1.0
@@ -212,7 +213,7 @@ def test_eval_demo_and_mcp_stdio_subprocess() -> None:
         [sys.executable, "-m", "sitepulse_scrub", "--version"],
         capture_output=True, text=True, env=env, timeout=15, check=True,
     )
-    assert "0.4.0" in ver_proc.stdout
+    assert pkg_ver in ver_proc.stdout
 
 
 def test_batch_compliance_sarif_and_certificate() -> None:
