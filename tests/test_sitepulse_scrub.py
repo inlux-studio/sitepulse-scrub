@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comprehensive test suite for `sitepulse-scrub` (SitePulse Guard & Eval v0.1.0).
+"""Comprehensive test suite for `sitepulse-scrub` (SitePulse Guard & Eval v0.2.0).
 
 Runs on bare Python 3.12 stdlib (`python tests/test_sitepulse_scrub.py`) OR pytest,
 and runs additional `[cad]`/`[vision]` tests when those optional libraries are present.
@@ -25,6 +25,7 @@ from sitepulse_scrub.binary_audit import audit_file, inspect_jpeg_binary_markers
 from sitepulse_scrub.ed25519_verify import verify_ed25519
 from sitepulse_scrub.eval_runner import run_demo_benchmark
 from sitepulse_scrub.exif_stripper import strip_jpeg_bytes
+from sitepulse_scrub.ifc_scrubber import audit_ifc_text, scrub_ifc_file, scrub_ifc_text
 from sitepulse_scrub.licensing import verify_license
 from sitepulse_scrub.rules import ScrubPolicy
 from sitepulse_scrub.text_scrubber import audit_text_leaks, scrub_text
@@ -195,12 +196,20 @@ def test_eval_demo_and_mcp_stdio_subprocess() -> None:
     resps = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
     assert len(resps) == 5
     assert resps[0]["result"]["serverInfo"]["name"] == "sitepulse-guard-eval-mcp"
-    assert len(resps[1]["result"]["tools"]) == 8
+    assert resps[0]["result"]["serverInfo"]["version"] == "0.2.0"
+    assert len(resps[1]["result"]["tools"]) == 9
     assert resps[2]["result"]["structuredContent"]["verified_clean"] is True
     assert resps[3]["result"]["structuredContent"]["oracle_reference_score"] == 1.0
     # Unlicensed Pro call must return PRO_LICENSE_REQUIRED
     assert resps[4]["result"]["isError"] is True
     assert resps[4]["result"]["structuredContent"]["error"] == "PRO_LICENSE_REQUIRED"
+
+    # Verify `python -m sitepulse_scrub --version` works cleanly via __main__.py
+    ver_proc = subprocess.run(
+        [sys.executable, "-m", "sitepulse_scrub", "--version"],
+        capture_output=True, text=True, env=env, timeout=15, check=True,
+    )
+    assert "0.2.0" in ver_proc.stdout
 
 
 def test_batch_compliance_sarif_and_certificate() -> None:
@@ -235,6 +244,53 @@ def test_batch_compliance_sarif_and_certificate() -> None:
         assert Path(res["artifacts"]["certificate_html"]).is_file()
 
 
+def test_ifc_bim_step_audit_and_scrub() -> None:
+    sample_ifc = (
+        "ISO-10303-21;\n"
+        "HEADER;\n"
+        "FILE_DESCRIPTION(('ViewDefinition [CoordinationView_V2.0]','Client Confidential Pier 7'),'2;1');\n"
+        "FILE_NAME('C:\\\\Users\\\\jsmith\\\\MetroBridge\\\\Pier7.ifc','2027-01-01T09:15:00',('Jane Doe'),('Apex Civil LLC'),'EDM','Revit 2026','NDA');\n"
+        "FILE_SCHEMA(('IFC4'));\n"
+        "ENDSEC;\n"
+        "DATA;\n"
+        "#1=IFCORGANIZATION($,'Apex Civil LLC','Structural Consultant',$,$);\n"
+        "#2=IFCPERSON($,'Doe','Jane',$,$,$,$,$);\n"
+        "#3=IFCPOSTALADDRESS($,$,$,$,('450 Harbor Road'),$,'San Francisco','CA','94107','USA');\n"
+        "#4=IFCTELECOMADDRESS($,$,$,('+1-415-555-0199'),$,$,('jane@apexcivil.com'),$,$);\n"
+        "#5=IFCCARTESIANPOINT((12.5,24.0,0.0));\n"
+        "#6=IFCSITE('2O2Fr$t4X7Zf8NOew3FLOH',#2,'Pier 7 Overpass','Site Note',$,$,$,$,.ELEMENT.,(37,46,29,744400),(-122,25,9,897600),18.45,'APN-4410',#3);\n"
+        "#7=IFCPROJECT('0xScRe4HrEsQ8B4c4e4a01',#2,'Metro Bridge Pier 7','DOT Retrofit',$,$,$,$,$);\n"
+        "#8=IFCPROPERTYSINGLEVALUE('ConcreteGrade',$,IFCLABEL('fc=28 MPa'),$);\n"
+        "#9=IFCPROPERTYSINGLEVALUE('Reviewer',$,IFCLABEL('jane@apexcivil.com'),$);\n"
+        "ENDSEC;\n"
+        "END-ISO-10303-21;\n"
+    )
+    pre = audit_ifc_text(sample_ifc)
+    assert len(pre) >= 8, pre
+
+    res = scrub_ifc_text(sample_ifc)
+    assert res["verified_clean"] is True, res
+    assert res["remaining_leaks"] == 0
+    assert res["geometry_entities_preserved"] >= 1
+    out = res["scrubbed_ifc"]
+    assert "jsmith" not in out and "Jane Doe" not in out and "Apex Civil" not in out
+    assert "450 Harbor Road" not in out and "jane@apexcivil.com" not in out
+    assert "(37,46,29,744400)" not in out and "(0,0,0,0)" in out
+    # 3D geometry, GlobalId GUID & concrete spec MUST remain untouched
+    assert "#5=IFCCARTESIANPOINT((12.5,24.0,0.0));" in out
+    assert "'2O2Fr$t4X7Zf8NOew3FLOH'" in out
+    assert "IFCLABEL('fc=28 MPa')" in out
+
+    with tempfile.TemporaryDirectory() as td:
+        src = Path(td) / "model_raw.ifc"
+        dst = Path(td) / "model_clean.ifc"
+        src.write_text(sample_ifc, encoding="utf-8")
+        assert audit_file(src)["clean"] is False
+        fres = scrub_ifc_file(src, dst)
+        assert fres["verified_clean"] is True
+        assert audit_file(dst)["clean"] is True
+
+
 def test_package_zero_leak_18_rules() -> None:
     hits = []
     for p in PKG_ROOT.rglob("*"):
@@ -258,6 +314,7 @@ if __name__ == "__main__":
         test_aec_text_scrubber_and_custom_policy,
         test_eval_demo_and_mcp_stdio_subprocess,
         test_batch_compliance_sarif_and_certificate,
+        test_ifc_bim_step_audit_and_scrub,
         test_package_zero_leak_18_rules,
     ]
     for fn in tests:

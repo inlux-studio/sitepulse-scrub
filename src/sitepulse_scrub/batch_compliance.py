@@ -9,14 +9,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .binary_audit import IMAGE_EXTS, PDF_EXTS, TEXT_EXTS, VIDEO_EXTS, audit_file
+from .binary_audit import IFC_EXTS, IMAGE_EXTS, PDF_EXTS, TEXT_EXTS, VIDEO_EXTS, audit_file
 from .exif_stripper import strip_jpeg_file
+from .ifc_scrubber import scrub_ifc_file
 from .licensing import FREE_AUDIT_FILE_LIMIT, UPGRADE_URL, require_entitlement, verify_license
 from .rules import ScrubPolicy
 from .text_scrubber import scrub_text_file
 
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", ".venv", "node_modules"}
-SUPPORTED_EXTS = IMAGE_EXTS | PDF_EXTS | VIDEO_EXTS | TEXT_EXTS
+SUPPORTED_EXTS = IMAGE_EXTS | PDF_EXTS | VIDEO_EXTS | IFC_EXTS | TEXT_EXTS
 
 
 def _collect_files(target: Path) -> list[Path]:
@@ -245,6 +246,9 @@ def batch_scrub_directory(
             else:
                 info = strip_jpeg_file(fp, dst)
                 processed.append({"file": str(rel), "action": "strip_exif_lossless", "ok": info["verified_clean"]})
+        elif ext in IFC_EXTS:
+            info = scrub_ifc_file(fp, dst, policy=pol)
+            processed.append({"file": str(rel), "action": "scrub_ifc_bim", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
         elif ext in TEXT_EXTS:
             info = scrub_text_file(fp, dst, policy=pol)
             processed.append({"file": str(rel), "action": "scrub_text", "ok": info["verified_clean"], "redactions": info["total_redactions"]})

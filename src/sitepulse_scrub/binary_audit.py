@@ -13,12 +13,14 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .ifc_scrubber import audit_ifc_text
 from .rules import ScrubPolicy
 from .text_scrubber import audit_text_leaks
 
 IMAGE_EXTS = {".jpg", ".jpeg"}
 PDF_EXTS = {".pdf"}
 VIDEO_EXTS = {".mp4", ".mov", ".m4v"}
+IFC_EXTS = {".ifc"}
 TEXT_EXTS = {".txt", ".md", ".json", ".jsonl", ".csv", ".tsv", ".yaml", ".yml", ".xml", ".log"}
 
 _PDF_TEXT_RE = re.compile(rb"\bBT\b[\x20-\x7e\r\n\t]{1,800}?\b(?:Tj|TJ)\b")
@@ -190,6 +192,14 @@ def audit_file(path: str | Path, *, policy: ScrubPolicy | None = None) -> dict[s
                 "severity": "error" if mk in ("0xFFE1", "0xFFED", "0xFFFE") else "warning",
                 "message": f"Residual JPEG metadata marker {mk} (EXIF/GPS/XMP/IPTC/COM) detected.",
             })
+        return result
+
+    if ext in IFC_EXTS:
+        result["asset_type"] = "ifc"
+        txt = raw.decode("utf-8", errors="replace")
+        ifc_findings = audit_ifc_text(txt, policy=policy)
+        result["findings"] = ifc_findings
+        result["clean"] = len(ifc_findings) == 0
         return result
 
     if ext in PDF_EXTS:

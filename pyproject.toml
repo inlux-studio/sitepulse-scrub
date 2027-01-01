@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sitepulse-scrub"
-version = "0.1.0"
-description = "Zero-dependency AEC/Civil AI privacy scrubber, forensic binary leak gate, CAD/site-photo redactor, deterministic VLM eval harness, and local MCP server by SitePulse by INLUX."
+version = "0.2.0"
+description = "Zero-dependency AEC/Civil AI privacy scrubber (CAD PDFs, Revit/BIM IFC STEP, EXIF/GPS, RFIs), forensic binary leak gate, deterministic VLM eval harness, and local MCP server by SitePulse by INLUX."
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.10"
@@ -19,6 +19,10 @@ keywords = [
   "pii-redaction",
   "exif-stripper",
   "cad-redaction",
+  "bim",
+  "ifc",
+  "revit",
+  "iso-10303-21",
   "mcp",
   "model-context-protocol",
   "vlm-evaluation",
@@ -73,6 +77,7 @@ dev = [
 
 [project.urls]
 Homepage = "https://starter.sitepulsefoundry.com/"
+Repository = "https://github.com/inlux-studio/sitepulse-scrub"
 Documentation = "https://starter.sitepulsefoundry.com/llms.txt"
 "MCP Endpoint" = "https://starter.sitepulsefoundry.com/mcp"
 "OpenAPI Spec" = "https://starter.sitepulsefoundry.com/openapi.json"

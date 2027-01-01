@@ -15,6 +15,7 @@ from .batch_compliance import audit_path, batch_scrub_directory
 from .binary_audit import audit_file
 from .eval_runner import evaluate_predictions, load_open_tasks, run_demo_benchmark
 from .exif_stripper import strip_jpeg_file
+from .ifc_scrubber import audit_ifc_text, scrub_ifc_file, scrub_ifc_text
 from .licensing import UPGRADE_URL, verify_license
 from .rules import CAD_LAYOUT_PRESETS, ScrubPolicy, load_policy, sample_policy_template
 from .text_scrubber import audit_text_leaks, scrub_text
@@ -83,6 +84,27 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
         "annotations": {"title": "Scrub AEC Text & Coordinates", "readOnlyHint": True, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "scrub_ifc_bim",
+        "description": (
+            "Free local ISO-10303-21 IFC / Revit / ArchiCAD / Tekla BIM privacy scrubber. Strips FILE_NAME workstation paths, "
+            "IFCPERSON, IFCORGANIZATION, IFCPOSTALADDRESS, IFCTELECOMADDRESS, IFCSITE DMS GPS coordinates & project names while "
+            "preserving 100% of STEP entity IDs, GUIDs, 3D geometry, and structural rebar properties."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_path": {"type": "string", "description": "Optional local .ifc file path to scrub."},
+                "dst_path": {"type": "string", "description": "Optional output .ifc path (defaults to in-place when src_path is given)."},
+                "ifc_text": {"type": "string", "description": "Optional raw IFC STEP text snippet when scrubbing inline."},
+                "scrub_gps": {"type": "boolean", "default": True},
+                "scrub_project": {"type": "boolean", "default": True},
+                "custom_entities": {"type": "array", "items": {"type": "string"}},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Scrub IFC / Revit BIM Metadata & GPS", "readOnlyHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "eval_aec_benchmark",
@@ -311,6 +333,27 @@ class SitePulseMCPHandler:
                     leaks = audit_text_leaks(txt, policy=pol)
                     return self._wrap({"leak_count": len(leaks), "verified_clean": len(leaks) == 0, "leaks": leaks})
                 return self._wrap(scrub_text(txt, policy=pol))
+
+            if name == "scrub_ifc_bim":
+                pol = ScrubPolicy(custom_entities=list(args.get("custom_entities") or []))
+                scrub_gps = bool(args.get("scrub_gps", True))
+                scrub_project = bool(args.get("scrub_project", True))
+                if args.get("src_path"):
+                    return self._wrap(
+                        scrub_ifc_file(
+                            args["src_path"],
+                            args.get("dst_path"),
+                            policy=pol,
+                            scrub_gps=scrub_gps,
+                            scrub_project=scrub_project,
+                        )
+                    )
+                raw_ifc = str(args.get("ifc_text") or "")
+                if not raw_ifc:
+                    return self._wrap({"error": "Provide either src_path or ifc_text"}, is_error=True)
+                return self._wrap(
+                    scrub_ifc_text(raw_ifc, policy=pol, scrub_gps=scrub_gps, scrub_project=scrub_project)
+                )
 
             if name == "eval_aec_benchmark":
                 action = str(args.get("action") or "list_tasks")

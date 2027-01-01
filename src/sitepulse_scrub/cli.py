@@ -10,6 +10,7 @@ from . import __version__
 from .batch_compliance import audit_path, batch_scrub_directory, to_sarif_210
 from .eval_runner import evaluate_predictions, load_jsonl, load_open_tasks, run_demo_benchmark
 from .exif_stripper import strip_jpeg_file
+from .ifc_scrubber import scrub_ifc_file, scrub_ifc_text
 from .licensing import verify_license
 from .mcp_server import run_stdio_server
 from .rules import CAD_LAYOUT_PRESETS, load_policy, sample_policy_template
@@ -55,6 +56,14 @@ def main(argv: list[str] | None = None) -> int:
     p_txt.add_argument("--policy", type=Path, default=None)
     p_txt.add_argument("--entity", action="append", default=[], help="Custom company/agency name to redact (repeatable).")
     p_txt.add_argument("--site", action="append", default=[], help="Custom site/landmark name to redact (repeatable).")
+
+    # scrub-ifc
+    p_ifc = sub.add_parser("scrub-ifc", help="Deterministically scrub ISO-10303-21 IFC/Revit BIM paths, PII & GPS (0 geometry loss).")
+    p_ifc.add_argument("src", type=Path)
+    p_ifc.add_argument("-o", "--out", type=Path, default=None)
+    p_ifc.add_argument("--policy", type=Path, default=None)
+    p_ifc.add_argument("--keep-gps", action="store_true", help="Keep IFCSITE DMS GPS coordinates.")
+    p_ifc.add_argument("--keep-project", action="store_true", help="Keep IFCPROJECT/IFCBUILDING titles.")
 
     # redact-cad (Pro)
     p_cad = sub.add_parser("redact-cad", help="[Pro] Deep-redact a CAD PDF (title block + PE seals + 0-text raster rebuild).")
@@ -144,6 +153,18 @@ def main(argv: list[str] | None = None) -> int:
                 _dump(res)
                 return 0 if res["verified_clean"] else 2
             res = scrub_text_file(args.src, args.out, policy=pol)
+            _dump(res)
+            return 0 if res["verified_clean"] else 2
+
+        if args.cmd == "scrub-ifc":
+            pol = load_policy(args.policy)
+            res = scrub_ifc_file(
+                args.src,
+                args.out,
+                policy=pol,
+                scrub_gps=not args.keep_gps,
+                scrub_project=not args.keep_project,
+            )
             _dump(res)
             return 0 if res["verified_clean"] else 2
 

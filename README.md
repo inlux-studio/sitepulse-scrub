@@ -1,21 +1,27 @@
-# `sitepulse-scrub` — SitePulse Guard & Eval by INLUX (`v3.3`)
+# `sitepulse-scrub` — SitePulse Guard & Eval by INLUX (`v0.2.0` / Platform `v3.5`)
 
-> **100% Zero-Upload In-Browser CAD PDF Redactor + Zero-Dependency AEC/Civil AI Privacy Scrubber CLI, Binary Forensic Leak Gate, Local/Remote MCP Server & Deterministic Civil VLM Eval Harness.**
+> **100% Zero-Upload In-Browser Multi-PDF Batch CAD Redactor + Zero-Upload IFC / Revit BIM STEP Scrubber + Zero-Dependency AEC/Civil AI Privacy CLI, Binary Forensic Leak Gate, Local/Remote MCP Server & Deterministic Civil VLM Eval Harness.**
 
-Stop leaking GPS coordinates, project owner titles, protruding red/blue PE seals, worker faces, or contract IDs when feeding construction photos, CAD PDFs, and field RFI logs into ChatGPT, Claude, Gemini, or custom VLMs.
+Stop leaking GPS coordinates, project owner titles, protruding red/blue PE seals, Revit `FILE_NAME` workstation paths, `IFCSITE` DMS coordinates, worker faces, or contract IDs when feeding construction photos, CAD PDFs, BIM `.ifc` models, and field RFI logs into ChatGPT, Claude, Gemini, or custom VLMs.
 
-- **Try in 3 Seconds — Zero-Upload Browser CAD PDF Redactor (0 bytes leave your machine, no Python required)**: [https://starter.sitepulsefoundry.com/#cad-redactor](https://starter.sitepulsefoundry.com/#cad-redactor)
+- **Try in 3 Seconds — Zero-Upload Browser Multi-PDF CAD Redactor & Batch ZIP (0 bytes leave your machine, no Python required)**: [https://starter.sitepulsefoundry.com/#cad-redactor](https://starter.sitepulsefoundry.com/#cad-redactor)
+- **NEW in v0.2.0 / v3.5 — Zero-Upload Revit / ArchiCAD / Tekla `.IFC` BIM Scrubber (3D geometry 100% intact)**: [https://starter.sitepulsefoundry.com/#ifc-scrubber](https://starter.sitepulsefoundry.com/#ifc-scrubber) ([Guide & Comparison](https://starter.sitepulsefoundry.com/vs/bim-ifc-redaction/))
 - **Live Storefront, Edge Playground & Before/After CAD Proof**: [https://starter.sitepulsefoundry.com/](https://starter.sitepulsefoundry.com/)
-- **Remote Streamable HTTP MCP Endpoint (Official Global MCP Registry ACTIVE)**: `https://starter.sitepulsefoundry.com/mcp`
+- **Remote Streamable HTTP MCP Endpoint (Official Global MCP Registry ACTIVE · 7 Tools)**: `https://starter.sitepulsefoundry.com/mcp`
+- **Local Air-Gapped Stdio MCP Server (9 Tools incl. `scrub_ifc_bim`)**: `python -m sitepulse_scrub mcp`
 - **LLM / Agent Discovery**: [`/llms.txt`](https://starter.sitepulsefoundry.com/llms.txt) · [`/.well-known/ai-catalog.json`](https://starter.sitepulsefoundry.com/.well-known/ai-catalog.json) · [`/mcp/server-card.json`](https://starter.sitepulsefoundry.com/mcp/server-card.json) · [`/.well-known/agent-card.json`](https://starter.sitepulsefoundry.com/.well-known/agent-card.json) · [`/openapi.json`](https://starter.sitepulsefoundry.com/openapi.json)
 
 ---
 
-## Quickstart (Zero Core Dependencies — Direct Wheel Install)
+## Quickstart (Zero Core Dependencies — PyPI or Direct Wheel)
 
 ```bash
-pip install https://starter.sitepulsefoundry.com/releases/sitepulse_scrub-0.1.0-py3-none-any.whl
-sitepulse-scrub eval --demo
+pip install sitepulse-scrub
+# Or direct zero-dependency wheel mirror:
+# pip install https://starter.sitepulsefoundry.com/releases/sitepulse_scrub-0.2.0-py3-none-any.whl
+
+sitepulse-scrub --version
+python -m sitepulse_scrub eval --demo
 ```
 
 Optional extras for local Pro CAD & visual site-photo redaction:
@@ -73,17 +79,20 @@ sitepulse-scrub strip-exif raw_photo.jpg -o clean_photo.jpg
 sitepulse-scrub init-policy --preset iso-19650 -o sitepulse_policy.json
 sitepulse-scrub scrub-text field_log.jsonl -o field_log_clean.jsonl --policy sitepulse_policy.json
 
-# 4. Run the deterministic 12-task Civil & Physical AI VLM Evaluation Harness
+# 4. [NEW v0.2.0] Zero-dependency ISO-10303-21 IFC / Revit / Tekla BIM STEP scrubber (0 geometry loss)
+sitepulse-scrub scrub-ifc Pier7_Struct_raw.ifc -o Pier7_Struct_clean.ifc
+
+# 5. Run the deterministic 12-task Civil & Physical AI VLM Evaluation Harness
 sitepulse-scrub eval --demo
 sitepulse-scrub eval --predictions my_vlm_outputs.jsonl --out scorecard.json
 
-# 5. [Pro $29/mo] Deep-redact CAD PDF (title blocks + HSV PE seals + 0-text raster PDF rebuild)
+# 6. [Pro $29/mo] Deep-redact CAD PDF (title blocks + HSV PE seals + 0-text raster PDF rebuild)
 sitepulse-scrub redact-cad drawing_rev1.pdf -o drawing_redacted.pdf --preset iso-19650
 
-# 6. [Pro $29/mo] Visually redact site photo (faces, signboards, whiteboards + 0 EXIF)
+# 7. [Pro $29/mo] Visually redact site photo (faces, signboards, whiteboards + 0 EXIF)
 sitepulse-scrub redact-photo site_raw.jpg -o site_redacted.jpg
 
-# 7. [Pro/Team] Batch directory scrub + SARIF 2.1.0 + Zero-Leak Compliance Certificate
+# 8. [Pro/Team] Batch directory scrub (PDF + JPEG + IFC + text) + SARIF 2.1.0 + Zero-Leak Compliance Certificate
 sitepulse-scrub batch-scrub ./raw_project -o ./clean_project --redact-cad --redact-photos
 ```
 
