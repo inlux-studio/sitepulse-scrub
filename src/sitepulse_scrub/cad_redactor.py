@@ -103,7 +103,7 @@ def redact_cad_pdf(
             page = in_doc[page_idx]
             rect = page.rect
             zoom = pol.cad_target_width / float(max(rect.width, rect.height, 1.0))
-            zoom = max(1.5, min(3.5, zoom))
+            zoom = max(2.0, min(4.2, zoom))
 
             # Pre-raster exact vector text PII capture (both word-level AND full-line multi-word phrases/GPS/addresses)
             vector_boxes: list[list[float]] = []
@@ -197,21 +197,25 @@ def redact_cad_pdf(
             for bx1, by1, bx2, by2 in title_boxes + seal_boxes + canvas_pii_boxes:
                 cv2.rectangle(work, (bx1, by1), (bx2, by2), (24, 24, 28), thickness=-1)
 
-            cv2.putText(
-                work,
-                pol.cad_banner_text,
-                (int(w * 0.04), int(h * 0.94)),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                max(0.65, w / 2800.0),
-                (215, 215, 220),
-                2,
-                cv2.LINE_AA,
-            )
+            if title_boxes:
+                tb = title_boxes[0]
+                if (tb[2] - tb[0]) >= 220 and (tb[3] - tb[1]) >= 40:
+                    cv2.putText(
+                        work,
+                        pol.cad_banner_text,
+                        (tb[0] + 16, min(tb[3] - 16, tb[1] + 44)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        max(0.55, (tb[2] - tb[0]) / 1400.0),
+                        (215, 215, 220),
+                        2,
+                        cv2.LINE_AA,
+                    )
 
             out_rgb = cv2.cvtColor(work, cv2.COLOR_BGR2RGB)
             buf = io.BytesIO()
             Image.fromarray(out_rgb).save(buf, format="JPEG", quality=jpeg_quality, optimize=True)
-            pw, ph = w * 72.0 / 150.0, h * 72.0 / 150.0
+            # Preserve EXACT original physical page dimensions (points) so engineering print scale stays 100% true!
+            pw, ph = float(rect.width), float(rect.height)
             pg = out_doc.new_page(width=pw, height=ph)
             pg.insert_image(fitz.Rect(0, 0, pw, ph), stream=buf.getvalue())
 

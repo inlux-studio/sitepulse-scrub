@@ -1,4 +1,4 @@
-# `sitepulse-scrub` — SitePulse Guard & Eval by INLUX (`v0.4.0` / Platform `v3.7`)
+# `sitepulse-scrub` — SitePulse Guard & Eval by INLUX (`v0.4.1` / Platform `v3.9`)
 
 [![Glama MCP Server](https://glama.ai/mcp/servers/inlux-studio/sitepulse-scrub/badges/card.svg)](https://glama.ai/mcp/servers/inlux-studio/sitepulse-scrub)
 
@@ -30,7 +30,7 @@ Browse all 12 tools, inspect schemas, verify security/quality scores, and test S
 ```bash
 pip install sitepulse-scrub
 # Or direct zero-dependency wheel mirror:
-# pip install https://starter.sitepulsefoundry.com/releases/sitepulse_scrub-0.4.0-py3-none-any.whl
+# pip install https://starter.sitepulsefoundry.com/releases/sitepulse_scrub-0.4.1-py3-none-any.whl
 
 sitepulse-scrub --version
 python -m sitepulse_scrub eval --demo

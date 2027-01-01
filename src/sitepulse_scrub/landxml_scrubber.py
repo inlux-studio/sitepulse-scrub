@@ -1,16 +1,16 @@
-"""Zero-dependency LandXML (`.xml` / `.landxml`) civil survey, terrain & alignment privacy scrubber.
+"""Zero-dependency LandXML (`.xml` / `.landxml`) civil survey, terrain & alignment privacy scrubber (v3.9 hardened).
 
-Deterministic privacy sanitization for Autodesk Civil 3D, Bentley OpenRoads, Trimble Business Center,
-and Leica Infinity LandXML 1.2 exports:
-  - Shifts absolute geodetic / State Plane / UTM / national-grid coordinates in `<CgPoint>`, `<P>`,
-    `<Start>`, `<End>`, `<PI>`, `<Center>`, `<Location>`, `<TargetPoint>`, `<PntList2D>`, and
-    `<PntList3D>` into a local relative `(0, 0)` engineering frame (`0.0000 m` relative geometry error:
-    TIN slopes, cut/fill volumes, pipe invert grades, curve radii & stationing remain mathematically identical).
-  - Strips geodetic `<CoordinateSystem>` identifiers (`epsgCode`, `datum`, `horizontalDatum`, `verticalDatum`,
-    `ogcWktCode`, `fileLocation`) and marks the frame as `LOCAL_RELATIVE_0_0`.
-  - Redacts `<Project>` titles, `<Author>` PII (`createdBy`, `createdByEmail`, `company`, `companyURL`),
-    workstation file paths, and embedded emails/phones/GPS/contract IDs/custom blocklists in `<Feature>`,
-    `<Property>`, `<Note>`, and `desc` attributes.
+Real-world Civil 3D / OpenRoads / Trimble LandXML 1.1 & 1.2 hardening:
+  - Protects TIN triangle face indices (`<F>`), cross-section profile offset/elevation lists
+    (`<CrossSectSurf><PntList2D>` / `<DesignCrossSectSurf>` / `<ProfAlign>`), and numeric geometric
+    attributes from ever being altered or false-positived as PII!
+  - Computes local relative `(0, 0)` shift origin STRICTLY over absolute projected coordinates
+    (`abs >= 50,000`) so stray `(0, 0)` dummy points NEVER defeat coordinate anonymization!
+  - Shifts `<CgPoint>`, `<P>`, `<Start>`, `<End>`, `<PI>`, `<Center>`, `<Location>`, `<TargetPoint>`,
+    `<AlignPI>`, `<ControlPoint>`, `<Point>`, `<GridPoint>`, planimetric `<PntList2D>` / `<PntList3D>`,
+    and `northing`/`easting`/`north`/`east` attributes with `0.0000 m` relative geometry distortion.
+  - Strips geodetic `<CoordinateSystem>` CRS/EPSG, redacts `<Author>`/`<Project>`, scrubs XML comments
+    `<!-- ... -->`, workstation paths, and embedded PII in metadata/notes.
 """
 from __future__ import annotations
 
@@ -23,9 +23,58 @@ from typing import Any
 
 from .rules import ScrubPolicy
 
-_SINGLE_COORD_TAGS = {"cgpoint", "p", "start", "end", "pi", "center", "location", "targetpoint"}
+_SINGLE_COORD_TAGS = {
+    "cgpoint",
+    "p",
+    "start",
+    "end",
+    "pi",
+    "center",
+    "location",
+    "targetpoint",
+    "alignpi",
+    "controlpoint",
+    "point",
+    "gridpoint",
+}
 _LIST2D_TAGS = {"pntlist2d"}
 _LIST3D_TAGS = {"pntlist3d"}
+# Tags whose <PntList2D> children store (station, elev) or (offset, elev), NOT geodetic (N, E)!
+_NON_GEODETIC_LIST_PARENTS = {"crosssectsurf", "designcrosssectsurf", "profalign", "profsurf", "crosssect"}
+# Pure geometric/topology tags whose text/attributes must NEVER be touched by PII regexes
+_PURE_NUMERIC_TAGS = {"f", "p", "cgpoint", "start", "end", "pi", "center", "location", "targetpoint", "pntlist2d", "pntlist3d", "crosssectpnt"}
+_PURE_NUMERIC_ATTRS = {
+    "n",
+    "id",
+    "i",
+    "p",
+    "sta",
+    "elev",
+    "radius",
+    "length",
+    "area",
+    "volume",
+    "dir",
+    "rot",
+    "chord",
+    "delta",
+    "tangent",
+    "midord",
+    "external",
+    "stastart",
+    "staend",
+    "elevmin",
+    "elevmax",
+    "area2dsurf",
+    "area3dsurf",
+    "surftype",
+    "dirStart",
+    "dirEnd",
+    "crvtype",
+    "spirtype",
+    "oID",
+}
+_COORD_ATTR_PAIRS = (("northing", "easting"), ("north", "east"))
 
 _CRS_SENSITIVE_ATTRS = {
     "epsgCode",
@@ -55,6 +104,7 @@ _PATH_RE = re.compile(
     r"(?:[A-Za-z]:\\[^\r\n\"'<>|]{2,}|\\\\[A-Za-z0-9._-]+\\[^\r\n\"'<>|]{2,}|/(?:Users|home|Volumes|mnt)/[^\r\n\"'<>|]{2,})",
     re.IGNORECASE,
 )
+_XML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 
 _SAFE_TOKENS = {
     "[PROJECT_01]",
@@ -69,8 +119,6 @@ _SAFE_TOKENS = {
     "LOCAL_RELATIVE_0_0",
 }
 
-# Coordinates with magnitude >= 50,000 are treated as absolute projected geodetic/grid coordinates
-# (State Plane, UTM, TWD97, Gauss-Kruger, etc.) rather than local relative site coordinates.
 _ABS_COORD_THRESHOLD = 50000.0
 
 
@@ -107,37 +155,80 @@ def _parse_floats(text: str | None) -> list[float]:
     return out
 
 
-def _collect_all_xy_pairs(root: ET.Element) -> list[tuple[float, float]]:
+def _build_parent_map(root: ET.Element) -> dict[ET.Element, ET.Element]:
+    return {child: parent for parent in root.iter() for child in parent}
+
+
+def _is_non_geodetic_list(el: ET.Element, parent_map: dict[ET.Element, ET.Element]) -> bool:
+    cur = parent_map.get(el)
+    depth = 0
+    while cur is not None and depth < 4:
+        if _local_name(cur.tag).lower() in _NON_GEODETIC_LIST_PARENTS:
+            return True
+        cur = parent_map.get(cur)
+        depth += 1
+    return False
+
+
+def _collect_abs_xy_pairs(root: ET.Element, parent_map: dict[ET.Element, ET.Element]) -> list[tuple[float, float]]:
+    """Collect ONLY absolute projected geodetic (N, E) coordinate pairs (`abs >= 50,000`)."""
     pairs: list[tuple[float, float]] = []
     for el in root.iter():
         ln = _local_name(el.tag).lower()
+        # Attribute-stored coordinates
+        for nk, ek in _COORD_ATTR_PAIRS:
+            nv, ev = el.attrib.get(nk), el.attrib.get(ek)
+            if nv is not None and ev is not None:
+                try:
+                    nf, ef = float(nv), float(ev)
+                    if abs(nf) >= _ABS_COORD_THRESHOLD or abs(ef) >= _ABS_COORD_THRESHOLD:
+                        pairs.append((nf, ef))
+                except ValueError:
+                    pass
         if ln in _SINGLE_COORD_TAGS:
             vals = _parse_floats(el.text)
-            if len(vals) >= 2:
+            if len(vals) >= 2 and (abs(vals[0]) >= _ABS_COORD_THRESHOLD or abs(vals[1]) >= _ABS_COORD_THRESHOLD):
                 pairs.append((vals[0], vals[1]))
-        elif ln in _LIST2D_TAGS:
+        elif ln in _LIST2D_TAGS and not _is_non_geodetic_list(el, parent_map):
             vals = _parse_floats(el.text)
             for i in range(0, len(vals) - 1, 2):
-                pairs.append((vals[i], vals[i + 1]))
-        elif ln in _LIST3D_TAGS:
+                if abs(vals[i]) >= _ABS_COORD_THRESHOLD or abs(vals[i + 1]) >= _ABS_COORD_THRESHOLD:
+                    pairs.append((vals[i], vals[i + 1]))
+        elif ln in _LIST3D_TAGS and not _is_non_geodetic_list(el, parent_map):
             vals = _parse_floats(el.text)
             for i in range(0, len(vals) - 2, 3):
-                pairs.append((vals[i], vals[i + 1]))
+                if abs(vals[i]) >= _ABS_COORD_THRESHOLD or abs(vals[i + 1]) >= _ABS_COORD_THRESHOLD:
+                    pairs.append((vals[i], vals[i + 1]))
     return pairs
 
 
 def audit_landxml_text(raw_text: str, *, policy: ScrubPolicy | None = None) -> list[dict[str, Any]]:
-    """Scan a LandXML survey/terrain XML document for CRS, author/project metadata, paths, PII & absolute coordinates."""
+    """Scan a LandXML survey/terrain XML document for CRS, author/project metadata, paths, comments, PII & absolute coordinates."""
     pol = policy or ScrubPolicy()
     rules = pol.compile_text_rules()
     findings: list[dict[str, Any]] = []
+
+    # Check XML comments for paths/PII before ET strips comments
+    for cm in _XML_COMMENT_RE.finditer(raw_text):
+        ct = cm.group(0)[4:-3].strip()
+        if not ct:
+            continue
+        if _PATH_RE.search(ct) or any(pat.search(ct) for _, pat, _ in rules):
+            findings.append({
+                "rule": "landxml_xml_comment_leak",
+                "severity": "error",
+                "message": "Exposed path or PII inside XML comment <!-- ... -->.",
+            })
+            break
 
     try:
         root = ET.fromstring(raw_text)
     except ET.ParseError as exc:
         return [{"rule": "landxml_parse_error", "severity": "error", "message": f"Invalid LandXML XML syntax: {exc}"}]
 
-    abs_coord_count = 0
+    parent_map = _build_parent_map(root)
+    abs_coord_count = len(_collect_abs_xy_pairs(root, parent_map))
+
     for el in root.iter():
         ln = _local_name(el.tag).lower()
 
@@ -175,23 +266,10 @@ def audit_landxml_text(raw_text: str, *, policy: ScrubPolicy | None = None) -> l
                         "message": f"Exposed LandXML Project.{k} identifier.",
                     })
 
-        if ln in _SINGLE_COORD_TAGS:
-            vals = _parse_floats(el.text)
-            if len(vals) >= 2 and (abs(vals[0]) >= _ABS_COORD_THRESHOLD or abs(vals[1]) >= _ABS_COORD_THRESHOLD):
-                abs_coord_count += 1
-        elif ln in _LIST2D_TAGS:
-            vals = _parse_floats(el.text)
-            for i in range(0, len(vals) - 1, 2):
-                if abs(vals[i]) >= _ABS_COORD_THRESHOLD or abs(vals[i + 1]) >= _ABS_COORD_THRESHOLD:
-                    abs_coord_count += 1
-        elif ln in _LIST3D_TAGS:
-            vals = _parse_floats(el.text)
-            for i in range(0, len(vals) - 2, 3):
-                if abs(vals[i]) >= _ABS_COORD_THRESHOLD or abs(vals[i + 1]) >= _ABS_COORD_THRESHOLD:
-                    abs_coord_count += 1
-
-        # Scan all attribute values and non-coordinate text for paths & PII regexes
+        # Scan non-numeric attribute values for paths & PII regexes
         for ak, av in el.attrib.items():
+            if ak.lower() in _PURE_NUMERIC_ATTRS:
+                continue
             s = str(av or "").strip()
             if not s or s in _SAFE_TOKENS:
                 continue
@@ -202,7 +280,9 @@ def audit_landxml_text(raw_text: str, *, policy: ScrubPolicy | None = None) -> l
                     "message": f"Local/UNC workstation path exposed in <{_local_name(el.tag)} {ak}=...>",
                 })
                 continue
-            if ln in {"author", "project", "coordinatesystem"} and (ak in _AUTHOR_SENSITIVE_ATTRS or ak in _PROJECT_SENSITIVE_ATTRS or ak in _CRS_SENSITIVE_ATTRS):
+            if ln in {"author", "project", "coordinatesystem"} and (
+                ak in _AUTHOR_SENSITIVE_ATTRS or ak in _PROJECT_SENSITIVE_ATTRS or ak in _CRS_SENSITIVE_ATTRS
+            ):
                 continue
             for rname, pat, repl in rules:
                 if rname in {"iso_date", "us_slash_date"} and ak in {"date", "time", "timeStamp"}:
@@ -216,7 +296,8 @@ def audit_landxml_text(raw_text: str, *, policy: ScrubPolicy | None = None) -> l
                     })
                     break
 
-        if el.text and ln not in (_SINGLE_COORD_TAGS | _LIST2D_TAGS | _LIST3D_TAGS):
+        # Scan non-geometric element text (skip <F> TIN faces and coordinate elements!)
+        if el.text and ln not in _PURE_NUMERIC_TAGS:
             txt = el.text.strip()
             if txt and txt not in _SAFE_TOKENS:
                 if _PATH_RE.search(txt):
@@ -261,11 +342,6 @@ def scrub_landxml_text(
     pol = policy or ScrubPolicy()
     rules = pol.compile_text_rules()
 
-    root = ET.fromstring(raw_text)
-    ns = _extract_ns(root.tag)
-    if ns:
-        ET.register_namespace("", ns)
-
     counts: dict[str, int] = {
         "crs_attributes_stripped": 0,
         "author_project_redacted": 0,
@@ -274,12 +350,24 @@ def scrub_landxml_text(
         "coordinate_tuples_shifted": 0,
     }
 
-    # Compute deterministic origin (min_N, min_E) across all survey coordinates
-    all_xy = _collect_all_xy_pairs(root)
-    has_abs = any(abs(n) >= _ABS_COORD_THRESHOLD or abs(e) >= _ABS_COORD_THRESHOLD for n, e in all_xy)
-    origin_n = min((n for n, _ in all_xy), default=0.0) if (shift_coordinates and all_xy and has_abs) else 0.0
-    origin_e = min((e for _, e in all_xy), default=0.0) if (shift_coordinates and all_xy and has_abs) else 0.0
-    do_shift = shift_coordinates and bool(all_xy) and has_abs
+    # Count stripped XML comments if any contained paths/PII
+    for cm in _XML_COMMENT_RE.finditer(raw_text):
+        ct = cm.group(0)[4:-3].strip()
+        if ct and (_PATH_RE.search(ct) or any(pat.search(ct) for _, pat, _ in rules)):
+            counts["paths_redacted" if _PATH_RE.search(ct) else "embedded_pii_redacted"] += 1
+
+    root = ET.fromstring(raw_text)
+    ns = _extract_ns(root.tag)
+    if ns:
+        ET.register_namespace("", ns)
+
+    parent_map = _build_parent_map(root)
+
+    # Compute deterministic origin STRICTLY over absolute projected coordinates (stray (0,0) dummy points cannot defeat shift!)
+    abs_xy = _collect_abs_xy_pairs(root, parent_map)
+    do_shift = shift_coordinates and bool(abs_xy)
+    origin_n = min((n for n, _ in abs_xy), default=0.0) if do_shift else 0.0
+    origin_e = min((e for _, e in abs_xy), default=0.0) if do_shift else 0.0
 
     def _scrub_str(val: str, *, skip_dates: bool = False) -> tuple[str, bool, bool]:
         s = val
@@ -310,6 +398,9 @@ def scrub_landxml_text(
                 el.attrib["name"] = "LOCAL_RELATIVE_0_0"
                 removed += 1
             el.attrib["desc"] = "Shifted to local relative (0,0) frame by SitePulse Guard"
+            # Remove any nested geodetic child descriptions
+            if list(el):
+                el[:] = []
             counts["crs_attributes_stripped"] += removed
 
         if scrub_metadata and ln == "author":
@@ -324,36 +415,69 @@ def scrub_landxml_text(
                     el.attrib[k] = repl
                     counts["author_project_redacted"] += 1
 
-        # Shift survey coordinates into local (0, 0) frame while keeping Z & relative vectors exact
+        # Shift attribute-stored absolute coordinates
+        if do_shift:
+            for nk, ek in _COORD_ATTR_PAIRS:
+                nv, ev = el.attrib.get(nk), el.attrib.get(ek)
+                if nv is not None and ev is not None:
+                    try:
+                        nf, ef = float(nv), float(ev)
+                        if abs(nf) >= _ABS_COORD_THRESHOLD or abs(ef) >= _ABS_COORD_THRESHOLD:
+                            el.attrib[nk] = f"{round(nf - origin_n, 6):.4f}"
+                            el.attrib[ek] = f"{round(ef - origin_e, 6):.4f}"
+                            counts["coordinate_tuples_shifted"] += 1
+                    except ValueError:
+                        pass
+
+        # Shift absolute survey coordinates into local (0, 0) frame while preserving Z, relative vectors & cross-section profiles
         if do_shift and ln in _SINGLE_COORD_TAGS:
             vals = _parse_floats(el.text)
-            if len(vals) >= 2:
+            if len(vals) >= 2 and (abs(vals[0]) >= _ABS_COORD_THRESHOLD or abs(vals[1]) >= _ABS_COORD_THRESHOLD):
                 vals[0] = round(vals[0] - origin_n, 6)
                 vals[1] = round(vals[1] - origin_e, 6)
                 el.text = " ".join(f"{v:.4f}" for v in vals)
                 counts["coordinate_tuples_shifted"] += 1
-        elif do_shift and ln in _LIST2D_TAGS:
+        elif do_shift and ln in _LIST2D_TAGS and not _is_non_geodetic_list(el, parent_map):
             vals = _parse_floats(el.text)
             if len(vals) >= 2:
                 shifted: list[str] = []
+                any_shifted = False
                 for i in range(0, len(vals) - 1, 2):
-                    shifted.append(f"{round(vals[i] - origin_n, 6):.4f}")
-                    shifted.append(f"{round(vals[i + 1] - origin_e, 6):.4f}")
-                    counts["coordinate_tuples_shifted"] += 1
-                el.text = " ".join(shifted)
-        elif do_shift and ln in _LIST3D_TAGS:
+                    n_v, e_v = vals[i], vals[i + 1]
+                    if abs(n_v) >= _ABS_COORD_THRESHOLD or abs(e_v) >= _ABS_COORD_THRESHOLD:
+                        shifted.append(f"{round(n_v - origin_n, 6):.4f}")
+                        shifted.append(f"{round(e_v - origin_e, 6):.4f}")
+                        counts["coordinate_tuples_shifted"] += 1
+                        any_shifted = True
+                    else:
+                        shifted.append(f"{n_v:.4f}")
+                        shifted.append(f"{e_v:.4f}")
+                if any_shifted:
+                    el.text = " ".join(shifted)
+        elif do_shift and ln in _LIST3D_TAGS and not _is_non_geodetic_list(el, parent_map):
             vals = _parse_floats(el.text)
             if len(vals) >= 3:
                 shifted = []
+                any_shifted = False
                 for i in range(0, len(vals) - 2, 3):
-                    shifted.append(f"{round(vals[i] - origin_n, 6):.4f}")
-                    shifted.append(f"{round(vals[i + 1] - origin_e, 6):.4f}")
-                    shifted.append(f"{vals[i + 2]:.4f}")
-                    counts["coordinate_tuples_shifted"] += 1
-                el.text = " ".join(shifted)
+                    n_v, e_v, z_v = vals[i], vals[i + 1], vals[i + 2]
+                    if abs(n_v) >= _ABS_COORD_THRESHOLD or abs(e_v) >= _ABS_COORD_THRESHOLD:
+                        shifted.append(f"{round(n_v - origin_n, 6):.4f}")
+                        shifted.append(f"{round(e_v - origin_e, 6):.4f}")
+                        shifted.append(f"{z_v:.4f}")
+                        counts["coordinate_tuples_shifted"] += 1
+                        any_shifted = True
+                    else:
+                        shifted.append(f"{n_v:.4f}")
+                        shifted.append(f"{e_v:.4f}")
+                        shifted.append(f"{z_v:.4f}")
+                if any_shifted:
+                    el.text = " ".join(shifted)
 
-        # Scrub remaining attribute values & non-coordinate text for paths & PII
+        # Scrub non-numeric attribute values for paths & PII
         for ak in list(el.attrib.keys()):
+            if ak.lower() in _PURE_NUMERIC_ATTRS:
+                continue
             if ln == "coordinatesystem" and ak in {"name", "desc"}:
                 continue
             av = el.attrib[ak]
@@ -367,7 +491,8 @@ def scrub_landxml_text(
                 if r_hit:
                     counts["embedded_pii_redacted"] += 1
 
-        if el.text and ln not in (_SINGLE_COORD_TAGS | _LIST2D_TAGS | _LIST3D_TAGS):
+        # Scrub non-geometric element text (skip <F> TIN faces & coordinate elements!)
+        if el.text and ln not in _PURE_NUMERIC_TAGS:
             if el.text.strip() and el.text.strip() not in _SAFE_TOKENS:
                 new_t, p_hit, r_hit = _scrub_str(el.text)
                 if new_t != el.text:

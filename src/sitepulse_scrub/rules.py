@@ -12,26 +12,40 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-# Built-in CAD title-block & stamp margin fractions [x1, y1, x2, y2] in normalized 0..1 coords
+# Built-in CAD title-block & stamp margin fractions [x1, y1, x2, y2] in normalized 0..1 coords.
+# Calibrated to protect bottom-left / center engineering notes, sections & scale bars!
 CAD_LAYOUT_PRESETS: dict[str, dict[str, list[list[float]]]] = {
     "iso-19650": {
-        "landscape": [[0.0, 0.86, 1.0, 1.0], [0.60, 0.74, 1.0, 1.0], [0.87, 0.50, 1.0, 1.0]],
-        "portrait": [[0.0, 0.85, 1.0, 1.0], [0.58, 0.74, 1.0, 1.0], [0.84, 0.58, 1.0, 1.0]],
+        "landscape": [[0.76, 0.80, 0.995, 0.995]],
+        "portrait": [[0.58, 0.83, 0.995, 0.995]],
     },
     "ansi-us": {
-        "landscape": [[0.84, 0.0, 1.0, 1.0], [0.0, 0.88, 1.0, 1.0]],
-        "portrait": [[0.0, 0.85, 1.0, 1.0], [0.82, 0.55, 1.0, 1.0]],
+        "landscape": [[0.885, 0.01, 0.995, 0.99]],
+        "portrait": [[0.62, 0.84, 0.995, 0.995]],
+    },
+    "dot-bottom-strip": {
+        "landscape": [[0.01, 0.915, 0.995, 0.995]],
+        "portrait": [[0.01, 0.915, 0.995, 0.995]],
     },
     "apac-metric": {
-        "landscape": [[0.0, 0.85, 1.0, 1.0], [0.60, 0.74, 1.0, 1.0], [0.885, 0.46, 1.0, 1.0]],
-        "portrait": [[0.0, 0.84, 1.0, 1.0], [0.58, 0.74, 1.0, 1.0], [0.86, 0.55, 1.0, 1.0]],
+        "landscape": [[0.72, 0.81, 0.995, 0.995]],
+        "portrait": [[0.58, 0.83, 0.995, 0.995]],
+    },
+    "none": {
+        "landscape": [],
+        "portrait": [],
     },
 }
 
 DEFAULT_SENSITIVE_TEXT_RULES: list[tuple[str, str, str]] = [
     # Contacts & identity
     ("email", r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", "[EMAIL]"),
-    ("phone_intl", r"(?<!\d)(?:\+\d{1,3}[\s\-]?)?(?:\(\d{2,4}\)|\d{2,4})[\s\-]\d{3,4}[\s\-]\d{3,4}(?!\d)", "[PHONE]"),
+    # Requires '+' country code, '(area)' parens, or '-' hyphens so bare numeric triplets (TIN faces / CAD dims) never false-positive
+    (
+        "phone_intl",
+        r"(?<!\d)(?:\+\d{1,3}[\s\-]+(?:\(\d{2,4}\)|\d{1,4})[\s\-]\d{3,4}[\s\-]\d{3,4}|\(\d{2,4}\)[\s\-]?\d{3,4}[\s\-]\d{3,4}|\d{2,4}\-\d{3,4}\-\d{3,4})(?!\d)",
+        "[PHONE]",
+    ),
     ("phone_mobile_10", r"(?<!\d)09\d{2}[\-\s]?\d{3}[\-\s]?\d{3}(?!\d)", "[PHONE]"),
     ("ssn_like", r"\b\d{3}-\d{2}-\d{4}\b", "[GOV_ID]"),
     ("national_id_alpha", r"\b[A-Z][12]\d{8}\b", "[GOV_ID]"),
@@ -104,7 +118,7 @@ class ScrubPolicy:
     custom_regexes: list[dict[str, str]] = field(default_factory=list)
     cad_keywords: list[str] = field(default_factory=lambda: list(DEFAULT_CAD_KEYWORDS))
     cad_redact_seals: bool = True
-    cad_target_width: int = 2400
+    cad_target_width: int = 3600
     cad_banner_text: str = "[TITLE BLOCK / OWNER / PE SEAL REDACTED - SITEPULSE GUARD]"
 
     def compile_text_rules(self) -> list[tuple[str, re.Pattern[str], str]]:

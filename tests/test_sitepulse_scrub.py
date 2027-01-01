@@ -438,6 +438,60 @@ def test_dwg_and_rvt_binary_forensic_metadata_audit() -> None:
         assert audit_cad_binary_file(p_rvt)["valid_ole2_rvt"] is True
 
 
+def test_v39_real_world_hardening_regressions() -> None:
+    # 1. Multiline STEP IFC + IFCMAPCONVERSION + IFCPROJECTEDCRS + STEP comment + empty literal preservation
+    ml_ifc = (
+        "ISO-10303-21;\nHEADER;\n"
+        "/* C:\\Users\\jsmith\\Model.rvt jane@apexcivil.com */\n"
+        "FILE_DESCRIPTION((''),'2;1');\n"
+        "FILE_NAME(\n  'C:\\\\Users\\\\jsmith\\\\Pier7.ifc',\n  '2027-01-01T10:00:00',\n  ('Jane Doe'),\n  ('Apex Civil LLC'),\n  'EDM','Revit','NDA'\n);\n"
+        "ENDSEC;\nDATA;\n"
+        "#11=IFCPROJECTEDCRS('EPSG:2227','NAD83 / CA Zone 3','NAD83','NAVD88',$,$,$);\n"
+        "#12=IFCMAPCONVERSION(#2,#11,551100.25,4181200.50,18.45,1.0,0.0,1.0);\n"
+        "#13=IFCCARTESIANPOINT((12.5,24.0,0.0));\n"
+        "ENDSEC;\nEND-ISO-10303-21;\n"
+    )
+    r_ifc = scrub_ifc_text(ml_ifc)
+    assert r_ifc["verified_clean"] is True
+    assert "jsmith" not in r_ifc["scrubbed_ifc"] and "EPSG:2227" not in r_ifc["scrubbed_ifc"]
+    assert "IFCMAPCONVERSION(#2,#11,0.,0.,0.,1.0,0.0,1.0)" in r_ifc["scrubbed_ifc"]
+    assert "FILE_DESCRIPTION((''),'2;1');" in r_ifc["scrubbed_ifc"]
+
+    # 2. DXF reverse-order ATTRIB (2 before 1) + split-chunk inline-formatted MTEXT + OBJECTS IMAGEDEF path
+    pad = "A" * 240
+    hard_dxf = (
+        "0\nSECTION\n2\nENTITIES\n"
+        "0\nATTRIB\n8\nTB\n2\nCLIENT_COMPANY\n1\nApex Civil Consultants LLC\n"
+        f"0\nMTEXT\n8\nN\n3\n{pad}jane.d\n3\noe@apexcivil.com {{\\fArial|b1;bob}}{{\\fArial|b0;@dot.gov}}\\P\n1\n#4 @ 150 mm\n"
+        "0\nENDSEC\n0\nSECTION\n2\nOBJECTS\n0\nIMAGEDEF\n1\n\\\\corp-nas\\dot\\ortho.tif\n0\nENDSEC\n0\nEOF\n"
+    )
+    r_dxf = scrub_dxf_text(hard_dxf)
+    assert r_dxf["verified_clean"] is True
+    for bad in ("Apex Civil", "jane.doe", "bob", "dot.gov", "corp-nas"):
+        assert bad not in r_dxf["scrubbed_dxf"]
+    assert "#4 @ 150 mm" in r_dxf["scrubbed_dxf"]
+
+    # 3. LandXML TIN faces <F> protection + CrossSectSurf PntList2D protection + stray (0,0) + XML comment + attr coords
+    hard_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<!-- C:\\Users\\jsmith\\Corridor.dwg jane@apexcivil.com -->\n'
+        '<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">\n'
+        '  <CoordinateSystem epsgCode="2227" name="NAD83"/>\n'
+        '  <CgPoints><CgPoint name="D">0.0 0.0 0.0</CgPoint><CgPoint name="P1">4181200.5 551100.25 18.45</CgPoint><CgPoint name="P2">4181320.5 551145.25 19.95</CgPoint></CgPoints>\n'
+        '  <Surfaces><Surface name="EG"><Definition surfType="TIN"><Faces><F n="1001 1002 1003">789 225 232</F></Faces></Definition></Surface></Surfaces>\n'
+        '  <Alignments><Alignment name="CL"><CrossSects><CrossSect sta="100"><CrossSectSurf name="EG"><PntList2D>-150.0 626.13 -50.0 631.51</PntList2D></CrossSectSurf></CrossSect></CrossSects></Alignment></Alignments>\n'
+        '  <Struct name="MH-1" northing="4181250.5" easting="551120.25"/>\n'
+        '</LandXML>\n'
+    )
+    r_xml = scrub_landxml_text(hard_xml)
+    assert r_xml["verified_clean"] is True
+    assert r_xml["coordinate_shift_applied"] is True
+    assert 'n="1001 1002 1003">789 225 232</F>' in r_xml["scrubbed_landxml"]
+    assert "-150.0 626.13 -50.0 631.51" in r_xml["scrubbed_landxml"]
+    assert 'northing="50.0000"' in r_xml["scrubbed_landxml"]
+    assert "[PHONE]" not in r_xml["scrubbed_landxml"] and "jsmith" not in r_xml["scrubbed_landxml"]
+
+
 def test_package_zero_leak_18_rules() -> None:
     hits = []
     for p in PKG_ROOT.rglob("*"):
@@ -465,6 +519,7 @@ if __name__ == "__main__":
         test_dxf_cad_audit_and_scrub,
         test_landxml_survey_coordinate_shift_and_scrub,
         test_dwg_and_rvt_binary_forensic_metadata_audit,
+        test_v39_real_world_hardening_regressions,
         test_package_zero_leak_18_rules,
     ]
     for fn in tests:

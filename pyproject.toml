@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sitepulse-scrub"
-version = "0.4.0"
+version = "0.4.1"
 description = "Zero-dependency AEC/Civil AI privacy scrubber (CAD PDFs, AutoCAD DXF, Revit/BIM IFC, LandXML surveys, binary DWG/RVT metadata audit, EXIF/GPS, RFIs), forensic binary leak gate, deterministic VLM eval harness, and local 12-tool MCP server by SitePulse by INLUX."
 readme = "README.md"
 license = {text = "Apache-2.0"}
