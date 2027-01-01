@@ -1,6 +1,8 @@
 # `sitepulse-scrub` — SitePulse Guard & Eval by INLUX (`v0.5.0` / Platform `v4.0`)
 
 [![Glama MCP Server](https://glama.ai/mcp/servers/inlux-studio/sitepulse-scrub/badges/card.svg)](https://glama.ai/mcp/servers/inlux-studio/sitepulse-scrub)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-inlux-studio-sitepulse-scrub-19f900da/badge.svg)](https://www.tensorblock.co/mcp/servers/github-inlux-studio-sitepulse-scrub-19f900da)
+
 
 > **100% Zero-Upload 7-in-1 In-Browser Engine (Multi-PDF 200/300 DPI Interactive CAD Studio + AutoCAD `.DXF` + Revit `.IFC` + LandXML `.xml` Survey Shifter + Civil GIS `.GeoJSON`/`.KML` Coordinate & Property Anonymizer + Binary `.DWG`/`.RVT` Forensic Auditor + JPEG EXIF) + Zero-Dependency AEC/Civil AI Privacy CLI, 13-Tool Local MCP Server & Deterministic Civil VLM Eval Harness.**
 
