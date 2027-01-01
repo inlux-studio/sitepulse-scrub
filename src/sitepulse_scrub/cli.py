@@ -12,6 +12,7 @@ from .cad_binary_audit import audit_cad_binary_file
 from .dxf_scrubber import scrub_dxf_file
 from .eval_runner import evaluate_predictions, load_jsonl, load_open_tasks, run_demo_benchmark
 from .exif_stripper import strip_jpeg_file
+from .geojson_scrubber import scrub_gis_file
 from .ifc_scrubber import scrub_ifc_file, scrub_ifc_text
 from .landxml_scrubber import scrub_landxml_file
 from .licensing import verify_license
@@ -82,6 +83,15 @@ def main(argv: list[str] | None = None) -> int:
     p_lxml.add_argument("--policy", type=Path, default=None)
     p_lxml.add_argument("--keep-coords", action="store_true", help="Do not shift absolute survey Northing/Easting coordinates.")
     p_lxml.add_argument("--keep-crs", action="store_true", help="Keep geodetic CoordinateSystem attributes.")
+
+    # scrub-gis
+    p_gis = sub.add_parser("scrub-gis", help="Deterministically anonymize Civil GIS GeoJSON (.geojson/.json) or OGC KML (.kml) coordinates to local (0,0), strip CRS/LookAt & redact owner/PII properties.")
+    p_gis.add_argument("src", type=Path)
+    p_gis.add_argument("-o", "--out", type=Path, default=None)
+    p_gis.add_argument("--policy", type=Path, default=None)
+    p_gis.add_argument("--keep-coords", action="store_true", help="Do not shift WGS84 / projected coordinates.")
+    p_gis.add_argument("--keep-crs", action="store_true", help="Keep geodetic CRS / KML LookAt tags.")
+    p_gis.add_argument("--keep-properties", action="store_true", help="Keep feature properties / ExtendedData unredacted.")
 
     # audit-cad-binary
     p_cbin = sub.add_parser("audit-cad-binary", help="Forensically inspect binary AutoCAD .DWG or Revit .RVT/.RFA files for usernames, central model paths, XREF paths & PII (0 upload).")
@@ -211,6 +221,19 @@ def main(argv: list[str] | None = None) -> int:
                 policy=pol,
                 shift_coordinates=not args.keep_coords,
                 scrub_crs=not args.keep_crs,
+            )
+            _dump(res)
+            return 0 if res["verified_clean"] else 2
+
+        if args.cmd == "scrub-gis":
+            pol = load_policy(args.policy)
+            res = scrub_gis_file(
+                args.src,
+                args.out,
+                policy=pol,
+                shift_coordinates=not args.keep_coords,
+                scrub_crs=not args.keep_crs,
+                scrub_properties=not args.keep_properties,
             )
             _dump(res)
             return 0 if res["verified_clean"] else 2

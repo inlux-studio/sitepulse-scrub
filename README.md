@@ -1,8 +1,8 @@
-# `sitepulse-scrub` — SitePulse Guard & Eval by INLUX (`v0.4.1` / Platform `v3.9`)
+# `sitepulse-scrub` — SitePulse Guard & Eval by INLUX (`v0.5.0` / Platform `v4.0`)
 
 [![Glama MCP Server](https://glama.ai/mcp/servers/inlux-studio/sitepulse-scrub/badges/card.svg)](https://glama.ai/mcp/servers/inlux-studio/sitepulse-scrub)
 
-> **100% Zero-Upload 6-in-1 In-Browser Engine (Multi-PDF Batch CAD Redactor + AutoCAD `.DXF` + Revit `.IFC` + LandXML `.xml` Survey Coordinate Shifter + Binary `.DWG`/`.RVT` Forensic Auditor + JPEG EXIF) + Zero-Dependency AEC/Civil AI Privacy CLI, 12-Tool Local MCP Server & Deterministic Civil VLM Eval Harness.**
+> **100% Zero-Upload 7-in-1 In-Browser Engine (Multi-PDF 200/300 DPI Interactive CAD Studio + AutoCAD `.DXF` + Revit `.IFC` + LandXML `.xml` Survey Shifter + Civil GIS `.GeoJSON`/`.KML` Coordinate & Property Anonymizer + Binary `.DWG`/`.RVT` Forensic Auditor + JPEG EXIF) + Zero-Dependency AEC/Civil AI Privacy CLI, 13-Tool Local MCP Server & Deterministic Civil VLM Eval Harness.**
 
 Stop leaking GPS coordinates, State Plane / UTM survey origins, project owner titles, protruding red/blue PE seals, AutoCAD `XREF` paths & title-block `ATTRIB` tags, Revit `BasicFileInfo` usernames & Central Model paths, `IFCSITE` DMS coordinates, worker faces, or contract IDs when feeding construction photos, CAD PDFs, `.dxf`/`.dwg` drawings, BIM `.ifc`/`.rvt` models, LandXML terrain surveys, and field RFI logs into ChatGPT, Claude, Gemini, or custom VLMs.
 
@@ -14,6 +14,7 @@ Browse all 12 tools, inspect schemas, verify security/quality scores, and test S
 - Connect instantly to the hosted zero-install Streamable HTTP endpoint (`https://starter.sitepulsefoundry.com/mcp`) or run 100% air-gapped via local stdio (`pip install sitepulse-scrub`)
 
 - **Try in 3 Seconds — Zero-Upload Browser Multi-PDF CAD Redactor & Batch ZIP (0 bytes uploaded)**: [https://starter.sitepulsefoundry.com/#cad-redactor](https://starter.sitepulsefoundry.com/#cad-redactor)
+- **NEW in v0.5.0 / v4.0 — Zero-Upload Civil GIS GeoJSON & KML Coordinate Shifter & Landowner PII Scrubber**: [https://starter.sitepulsefoundry.com/#gis-scrubber](https://starter.sitepulsefoundry.com/#gis-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/gis-geojson-kml-redaction/))
 - **NEW in v0.4.0 / v3.7 — Zero-Upload LandXML Civil Survey & Terrain Coordinate Shifter (0.0m distortion)**: [https://starter.sitepulsefoundry.com/#landxml-scrubber](https://starter.sitepulsefoundry.com/#landxml-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/landxml-survey-redaction/))
 - **NEW in v0.4.0 / v3.7 — Zero-Upload Binary AutoCAD `.DWG` & Revit `.RVT`/`.RFA` Metadata Leak Auditor**: [https://starter.sitepulsefoundry.com/#dwg-rvt-auditor](https://starter.sitepulsefoundry.com/#dwg-rvt-auditor) ([Guide](https://starter.sitepulsefoundry.com/vs/dwg-rvt-metadata-audit/))
 - **Zero-Upload AutoCAD `.DXF` Redactor & XREF Path Scrubber (100% vector geometry intact)**: [https://starter.sitepulsefoundry.com/#dxf-scrubber](https://starter.sitepulsefoundry.com/#dxf-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/dxf-cad-redaction/))
@@ -30,7 +31,7 @@ Browse all 12 tools, inspect schemas, verify security/quality scores, and test S
 ```bash
 pip install sitepulse-scrub
 # Or direct zero-dependency wheel mirror:
-# pip install https://starter.sitepulsefoundry.com/releases/sitepulse_scrub-0.4.1-py3-none-any.whl
+# pip install https://starter.sitepulsefoundry.com/releases/sitepulse_scrub-0.5.0-py3-none-any.whl
 
 sitepulse-scrub --version
 python -m sitepulse_scrub eval --demo

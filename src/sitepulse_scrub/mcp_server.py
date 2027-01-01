@@ -17,6 +17,7 @@ from .cad_binary_audit import audit_cad_binary_file, inspect_cad_binary_bytes
 from .dxf_scrubber import scrub_dxf_file, scrub_dxf_text
 from .eval_runner import evaluate_predictions, load_open_tasks, run_demo_benchmark
 from .exif_stripper import strip_jpeg_file
+from .geojson_scrubber import scrub_gis_file, scrub_gis_text
 from .ifc_scrubber import audit_ifc_text, scrub_ifc_file, scrub_ifc_text
 from .landxml_scrubber import scrub_landxml_file, scrub_landxml_text
 from .licensing import UPGRADE_URL, verify_license
@@ -150,6 +151,30 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
         "annotations": {"title": "Scrub LandXML Survey Coords & CRS", "readOnlyHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "scrub_gis_geojson_kml",
+        "description": (
+            "Free local Civil GIS GeoJSON (RFC 7946) & OGC KML 2.2 privacy scrubber. Shifts absolute WGS84 / projected "
+            "coordinates across Point, LineString, Polygon, MultiPolygon, bbox & KML <coordinates>/<gx:coord> to a local "
+            "(0,0) frame with 0.0000m distortion, zeros KML LookAt/Camera GPS, strips EPSG CRS headers, and redacts "
+            "landowner/client/APN/address/email properties while preserving 100% of engineering attributes."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_path": {"type": "string", "description": "Optional local .geojson, .json, or .kml file path to scrub."},
+                "dst_path": {"type": "string", "description": "Optional output file path (defaults to in-place when src_path is given)."},
+                "gis_text": {"type": "string", "description": "Optional raw GeoJSON or KML text snippet when scrubbing inline."},
+                "filename": {"type": "string", "description": "Optional filename hint (e.g., corridor.geojson or utilities.kml)."},
+                "shift_coordinates": {"type": "boolean", "default": True},
+                "scrub_crs": {"type": "boolean", "default": True},
+                "scrub_properties": {"type": "boolean", "default": True},
+                "custom_entities": {"type": "array", "items": {"type": "string"}},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Scrub Civil GIS GeoJSON & KML Coords/PII", "readOnlyHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "audit_cad_binary_metadata",
@@ -457,6 +482,36 @@ class SitePulseMCPHandler:
                     return self._wrap({"error": "Provide either src_path or landxml_text"}, is_error=True)
                 return self._wrap(
                     scrub_landxml_text(raw_xml, policy=pol, shift_coordinates=shift_coords, scrub_crs=scrub_crs)
+                )
+
+            if name == "scrub_gis_geojson_kml":
+                pol = ScrubPolicy(custom_entities=list(args.get("custom_entities") or []))
+                shift_coords = bool(args.get("shift_coordinates", True))
+                scrub_crs = bool(args.get("scrub_crs", True))
+                scrub_props = bool(args.get("scrub_properties", True))
+                if args.get("src_path"):
+                    return self._wrap(
+                        scrub_gis_file(
+                            args["src_path"],
+                            args.get("dst_path"),
+                            policy=pol,
+                            shift_coordinates=shift_coords,
+                            scrub_crs=scrub_crs,
+                            scrub_properties=scrub_props,
+                        )
+                    )
+                raw_gis = str(args.get("gis_text") or "")
+                if not raw_gis:
+                    return self._wrap({"error": "Provide either src_path or gis_text"}, is_error=True)
+                return self._wrap(
+                    scrub_gis_text(
+                        raw_gis,
+                        policy=pol,
+                        filename=str(args.get("filename") or ""),
+                        shift_coordinates=shift_coords,
+                        scrub_crs=scrub_crs,
+                        scrub_properties=scrub_props,
+                    )
                 )
 
             if name == "audit_cad_binary_metadata":

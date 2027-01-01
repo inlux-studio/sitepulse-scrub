@@ -201,7 +201,7 @@ def test_eval_demo_and_mcp_stdio_subprocess() -> None:
     from sitepulse_scrub import __version__ as pkg_ver
     assert resps[0]["result"]["serverInfo"]["name"] == "sitepulse-guard-eval-mcp"
     assert resps[0]["result"]["serverInfo"]["version"] == pkg_ver
-    assert len(resps[1]["result"]["tools"]) == 12
+    assert len(resps[1]["result"]["tools"]) == 13
     assert resps[2]["result"]["structuredContent"]["verified_clean"] is True
     assert resps[3]["result"]["structuredContent"]["oracle_reference_score"] == 1.0
     # Unlicensed Pro call must return PRO_LICENSE_REQUIRED
@@ -493,6 +493,84 @@ def test_v39_real_world_hardening_regressions() -> None:
     assert "[PHONE]" not in r_xml["scrubbed_landxml"] and "jsmith" not in r_xml["scrubbed_landxml"]
 
 
+def test_gis_geojson_and_kml_scrubber_and_audit() -> None:
+    from sitepulse_scrub.geojson_scrubber import audit_gis_text, scrub_gis_file, scrub_gis_text
+    from sitepulse_scrub.binary_audit import audit_file
+    from sitepulse_scrub.rules import ScrubPolicy
+
+    pol = ScrubPolicy(custom_entities=["Apex Utilities LLC"], custom_sites=["North Substation"])
+    sample_geojson = json.dumps({
+        "type": "FeatureCollection",
+        "name": "North Substation Water Main",
+        "crs": {"type": "name", "properties": {"name": "urn:ogc:def:crs:OGC:1.3:CRS84"}},
+        "bbox": [-122.4200, 37.7700, -122.4150, 37.7750],
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {
+                    "diameter_mm": 600,
+                    "material": "DIP",
+                    "slope_pct": 0.45,
+                    "parcel_owner": "John Q. Landowner",
+                    "apn": "042-118-09",
+                    "contact_email": "ops@apexutilities.com",
+                    "notes": "Inspect C:\\Users\\jsmith\\gis\\substation.qgz with Apex Utilities LLC",
+                },
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[-122.4200, 37.7700, 12.5], [-122.4150, 37.7750, 11.2]],
+                },
+            }
+        ],
+    })
+    pre = audit_gis_text(sample_geojson, policy=pol, filename="water.geojson")
+    assert len(pre) >= 4
+    r_gj = scrub_gis_text(sample_geojson, policy=pol, filename="water.geojson")
+    assert r_gj["verified_clean"] is True
+    assert r_gj["coordinate_shift_applied"] is True
+    assert r_gj["coordinates_shifted"] == 2
+    out_obj = json.loads(r_gj["scrubbed_gis"])
+    assert out_obj["features"][0]["geometry"]["coordinates"][0] == [0.0, 0.0, 12.5]
+    assert out_obj["features"][0]["geometry"]["coordinates"][1] == [0.005, 0.005, 11.2]
+    assert out_obj["bbox"] == [0.0, 0.0, 0.005, 0.005]
+    assert out_obj["crs"]["properties"]["name"] == "SITEPULSE_LOCAL_RELATIVE_0_0"
+    props = out_obj["features"][0]["properties"]
+    assert props["diameter_mm"] == 600 and props["material"] == "DIP" and props["slope_pct"] == 0.45
+    assert props["parcel_owner"] == "[REDACTED_PROP]" and props["apn"] == "[REDACTED_PROP]"
+    assert "jsmith" not in props["notes"] and "Apex Utilities" not in props["notes"]
+
+    sample_kml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:atom="http://www.w3.org/2005/Atom">\n'
+        '<Document><name>North Substation Feeder</name>'
+        '<atom:author><atom:name>Jane Surveyor</atom:name><atom:email>jane@apexcivil.com</atom:email></atom:author>'
+        '<LookAt><longitude>-122.419416</longitude><latitude>37.774929</latitude><range>500</range></LookAt>'
+        '<Placemark><name>Pipe P-101</name><address>450 Harbor Road</address><phoneNumber>+1 415-555-0199</phoneNumber>'
+        '<ExtendedData><Data name="parcel_owner"><value>Acme Land Trust</value></Data><Data name="diameter_mm"><value>450</value></Data></ExtendedData>'
+        '<LineString><coordinates>-122.420000,37.770000,15.0 -122.418000,37.772000,14.2</coordinates></LineString>'
+        '</Placemark></Document></kml>'
+    )
+    pre_k = audit_gis_text(sample_kml, policy=pol, filename="feeder.kml")
+    assert len(pre_k) >= 4
+    r_k = scrub_gis_text(sample_kml, policy=pol, filename="feeder.kml")
+    assert r_k["verified_clean"] is True
+    assert r_k["coordinate_shift_applied"] is True
+    assert "0.000000,0.000000,15.0 0.002000,0.002000,14.2" in r_k["scrubbed_gis"]
+    assert "<longitude>0.000000</longitude>" in r_k["scrubbed_gis"]
+    assert "Acme Land Trust" not in r_k["scrubbed_gis"] and "Jane Surveyor" not in r_k["scrubbed_gis"]
+    assert "<value>450</value>" in r_k["scrubbed_gis"]
+
+    # Round-trip file audit check
+    with tempfile.TemporaryDirectory() as td:
+        p_raw = Path(td) / "corridor.geojson"
+        p_clean = Path(td) / "corridor_clean.geojson"
+        p_raw.write_text(sample_geojson, encoding="utf-8")
+        assert audit_file(p_raw, policy=pol)["clean"] is False
+        f_res = scrub_gis_file(p_raw, p_clean, policy=pol)
+        assert f_res["verified_clean"] is True
+        assert audit_file(p_clean, policy=pol)["clean"] is True
+
+
 def test_package_zero_leak_18_rules() -> None:
     hits = []
     for p in PKG_ROOT.rglob("*"):
@@ -521,6 +599,7 @@ if __name__ == "__main__":
         test_landxml_survey_coordinate_shift_and_scrub,
         test_dwg_and_rvt_binary_forensic_metadata_audit,
         test_v39_real_world_hardening_regressions,
+        test_gis_geojson_and_kml_scrubber_and_audit,
         test_package_zero_leak_18_rules,
     ]
     for fn in tests:

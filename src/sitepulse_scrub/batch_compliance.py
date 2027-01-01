@@ -10,9 +10,10 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .binary_audit import DWG_EXTS, DXF_EXTS, IFC_EXTS, IMAGE_EXTS, LANDXML_EXTS, PDF_EXTS, RVT_EXTS, TEXT_EXTS, VIDEO_EXTS, audit_file
+from .binary_audit import DWG_EXTS, DXF_EXTS, GIS_EXTS, IFC_EXTS, IMAGE_EXTS, LANDXML_EXTS, PDF_EXTS, RVT_EXTS, TEXT_EXTS, VIDEO_EXTS, audit_file
 from .dxf_scrubber import scrub_dxf_file
 from .exif_stripper import strip_jpeg_file
+from .geojson_scrubber import is_geojson_text, scrub_gis_file
 from .ifc_scrubber import scrub_ifc_file
 from .landxml_scrubber import is_landxml_text, scrub_landxml_file
 from .licensing import FREE_AUDIT_FILE_LIMIT, UPGRADE_URL, require_entitlement, verify_license
@@ -20,7 +21,7 @@ from .rules import ScrubPolicy
 from .text_scrubber import scrub_text_file
 
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", ".venv", "node_modules"}
-SUPPORTED_EXTS = IMAGE_EXTS | PDF_EXTS | VIDEO_EXTS | IFC_EXTS | DXF_EXTS | LANDXML_EXTS | DWG_EXTS | RVT_EXTS | TEXT_EXTS
+SUPPORTED_EXTS = IMAGE_EXTS | PDF_EXTS | VIDEO_EXTS | IFC_EXTS | DXF_EXTS | LANDXML_EXTS | GIS_EXTS | DWG_EXTS | RVT_EXTS | TEXT_EXTS
 
 
 def _collect_files(target: Path) -> list[Path]:
@@ -258,6 +259,9 @@ def batch_scrub_directory(
         elif ext in LANDXML_EXTS or (ext == ".xml" and is_landxml_text(fp.read_bytes()[:4096].decode("utf-8", errors="ignore"))):
             info = scrub_landxml_file(fp, dst, policy=pol)
             processed.append({"file": str(rel), "action": "scrub_landxml_survey", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
+        elif ext in GIS_EXTS or (ext == ".json" and is_geojson_text(fp.read_text(encoding="utf-8", errors="ignore"))):
+            info = scrub_gis_file(fp, dst, policy=pol)
+            processed.append({"file": str(rel), "action": f"scrub_gis_{info['format']}", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
         elif ext in TEXT_EXTS:
             info = scrub_text_file(fp, dst, policy=pol)
             processed.append({"file": str(rel), "action": "scrub_text", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
