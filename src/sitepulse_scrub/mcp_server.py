@@ -13,10 +13,12 @@ from typing import Any
 from . import __version__
 from .batch_compliance import audit_path, batch_scrub_directory
 from .binary_audit import audit_file
+from .cad_binary_audit import audit_cad_binary_file, inspect_cad_binary_bytes
 from .dxf_scrubber import scrub_dxf_file, scrub_dxf_text
 from .eval_runner import evaluate_predictions, load_open_tasks, run_demo_benchmark
 from .exif_stripper import strip_jpeg_file
 from .ifc_scrubber import audit_ifc_text, scrub_ifc_file, scrub_ifc_text
+from .landxml_scrubber import scrub_landxml_file, scrub_landxml_text
 from .licensing import UPGRADE_URL, verify_license
 from .rules import CAD_LAYOUT_PRESETS, ScrubPolicy, load_policy, sample_policy_template
 from .text_scrubber import audit_text_leaks, scrub_text
@@ -126,6 +128,47 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
         "annotations": {"title": "Scrub AutoCAD DXF Paths, Attribs & PII", "readOnlyHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "scrub_landxml_survey",
+        "description": (
+            "Free local LandXML (.xml / .landxml) Civil 3D / OpenRoads / Trimble survey & terrain privacy scrubber. "
+            "Shifts absolute State Plane / UTM / national-grid coordinates in CgPoint, P, Start, End, PI, PntList2D/3D "
+            "to a local relative (0,0) frame with 0.0000m geometry distortion, strips geodetic CoordinateSystem CRS, "
+            "and redacts Author/Project metadata & workstation paths."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_path": {"type": "string", "description": "Optional local .xml / .landxml file path to scrub."},
+                "dst_path": {"type": "string", "description": "Optional output path (defaults to in-place when src_path is given)."},
+                "landxml_text": {"type": "string", "description": "Optional raw LandXML snippet when scrubbing inline."},
+                "shift_coordinates": {"type": "boolean", "default": True},
+                "scrub_crs": {"type": "boolean", "default": True},
+                "custom_entities": {"type": "array", "items": {"type": "string"}},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Scrub LandXML Survey Coords & CRS", "readOnlyHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "audit_cad_binary_metadata",
+        "description": (
+            "Free local forensic binary metadata auditor for proprietary AutoCAD .DWG (AC1009-AC1032) and Autodesk Revit "
+            ".RVT / .RFA (OLE2 CFBF) files. Scans UTF-16LE BasicFileInfo, TransmissionData & DWGPROPS streams locally "
+            "without Autodesk software to expose Username, Central Model Path, BIM 360/ACC links, XREF paths & PII."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_path": {"type": "string", "description": "Local .dwg, .rvt, or .rfa file path to inspect."},
+                "base64_bytes": {"type": "string", "description": "Optional base64-encoded binary payload snippet."},
+                "filename": {"type": "string", "description": "Optional filename hint (e.g., model.rvt or plan.dwg)."},
+                "custom_entities": {"type": "array", "items": {"type": "string"}},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Audit Binary AutoCAD .DWG / Revit .RVT Metadata", "readOnlyHint": True, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "eval_aec_benchmark",
@@ -394,6 +437,39 @@ class SitePulseMCPHandler:
                 return self._wrap(
                     scrub_dxf_text(raw_dxf, policy=pol, scrub_titleblock_attribs=scrub_attribs)
                 )
+
+            if name == "scrub_landxml_survey":
+                pol = ScrubPolicy(custom_entities=list(args.get("custom_entities") or []))
+                shift_coords = bool(args.get("shift_coordinates", True))
+                scrub_crs = bool(args.get("scrub_crs", True))
+                if args.get("src_path"):
+                    return self._wrap(
+                        scrub_landxml_file(
+                            args["src_path"],
+                            args.get("dst_path"),
+                            policy=pol,
+                            shift_coordinates=shift_coords,
+                            scrub_crs=scrub_crs,
+                        )
+                    )
+                raw_xml = str(args.get("landxml_text") or "")
+                if not raw_xml:
+                    return self._wrap({"error": "Provide either src_path or landxml_text"}, is_error=True)
+                return self._wrap(
+                    scrub_landxml_text(raw_xml, policy=pol, shift_coordinates=shift_coords, scrub_crs=scrub_crs)
+                )
+
+            if name == "audit_cad_binary_metadata":
+                import base64
+
+                pol = ScrubPolicy(custom_entities=list(args.get("custom_entities") or []))
+                if args.get("src_path"):
+                    return self._wrap(audit_cad_binary_file(args["src_path"], policy=pol))
+                b64 = str(args.get("base64_bytes") or "").strip()
+                if not b64:
+                    return self._wrap({"error": "Provide either src_path or base64_bytes"}, is_error=True)
+                raw_b = base64.b64decode(b64)
+                return self._wrap(inspect_cad_binary_bytes(raw_b, filename=str(args.get("filename") or ""), policy=pol))
 
             if name == "eval_aec_benchmark":
                 action = str(args.get("action") or "list_tasks")

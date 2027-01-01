@@ -22,11 +22,13 @@ if str(SRC_DIR) not in sys.path:
 
 from sitepulse_scrub.batch_compliance import audit_path, batch_scrub_directory, to_sarif_210
 from sitepulse_scrub.binary_audit import audit_file, inspect_jpeg_binary_markers, inspect_mp4_binary, inspect_pdf_binary
+from sitepulse_scrub.cad_binary_audit import audit_cad_binary_file, inspect_dwg_binary, inspect_rvt_binary
 from sitepulse_scrub.dxf_scrubber import audit_dxf_text, scrub_dxf_file, scrub_dxf_text
 from sitepulse_scrub.ed25519_verify import verify_ed25519
 from sitepulse_scrub.eval_runner import run_demo_benchmark
 from sitepulse_scrub.exif_stripper import strip_jpeg_bytes
 from sitepulse_scrub.ifc_scrubber import audit_ifc_text, scrub_ifc_file, scrub_ifc_text
+from sitepulse_scrub.landxml_scrubber import audit_landxml_text, scrub_landxml_file, scrub_landxml_text
 from sitepulse_scrub.licensing import verify_license
 from sitepulse_scrub.rules import ScrubPolicy
 from sitepulse_scrub.text_scrubber import audit_text_leaks, scrub_text
@@ -197,8 +199,8 @@ def test_eval_demo_and_mcp_stdio_subprocess() -> None:
     resps = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
     assert len(resps) == 5
     assert resps[0]["result"]["serverInfo"]["name"] == "sitepulse-guard-eval-mcp"
-    assert resps[0]["result"]["serverInfo"]["version"] == "0.3.0"
-    assert len(resps[1]["result"]["tools"]) == 10
+    assert resps[0]["result"]["serverInfo"]["version"] == "0.4.0"
+    assert len(resps[1]["result"]["tools"]) == 12
     assert resps[2]["result"]["structuredContent"]["verified_clean"] is True
     assert resps[3]["result"]["structuredContent"]["oracle_reference_score"] == 1.0
     # Unlicensed Pro call must return PRO_LICENSE_REQUIRED
@@ -210,7 +212,7 @@ def test_eval_demo_and_mcp_stdio_subprocess() -> None:
         [sys.executable, "-m", "sitepulse_scrub", "--version"],
         capture_output=True, text=True, env=env, timeout=15, check=True,
     )
-    assert "0.3.0" in ver_proc.stdout
+    assert "0.4.0" in ver_proc.stdout
 
 
 def test_batch_compliance_sarif_and_certificate() -> None:
@@ -332,6 +334,110 @@ def test_dxf_cad_audit_and_scrub() -> None:
         assert audit_file(dst)["clean"] is True
 
 
+def test_landxml_survey_coordinate_shift_and_scrub() -> None:
+    sample_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2" date="2027-01-01">\n'
+        '  <CoordinateSystem epsgCode="2227" name="NAD83 / California zone 3" horizontalDatum="NAD83" verticalDatum="NAVD88" fileLocation="C:\\Users\\jsmith\\Survey\\Zone3.prj"/>\n'
+        '  <Project name="CONTRACT-2027-088 MetroBridge Pier 7 Survey" desc="Confidential DOT Corridor"/>\n'
+        '  <Application name="AutoCAD Civil 3D" version="2026">\n'
+        '    <Author createdBy="Jane Doe, PLS" createdByEmail="jane.doe@apexcivil.com" company="Apex Civil Consultants LLC" companyURL="https://apexcivil.example.com"/>\n'
+        '  </Application>\n'
+        '  <CgPoints name="Pier7_Control">\n'
+        '    <CgPoint name="BM-1">4181200.5000 551100.2500 18.4500</CgPoint>\n'
+        '    <CgPoint name="BM-2">4181320.5000 551145.2500 19.9500</CgPoint>\n'
+        '  </CgPoints>\n'
+        '  <Surfaces>\n'
+        '    <Surface name="EG_TIN">\n'
+        '      <Definition surfType="TIN">\n'
+        '        <Pnts>\n'
+        '          <P id="1">4181200.5000 551100.2500 18.4500</P>\n'
+        '          <P id="2">4181320.5000 551145.2500 19.9500</P>\n'
+        '        </Pnts>\n'
+        '      </Definition>\n'
+        '    </Surface>\n'
+        '  </Surfaces>\n'
+        '  <Alignments>\n'
+        '    <Alignment name="CL_Pier7">\n'
+        '      <CoordGeom><Line><Start>4181200.5000 551100.2500</Start><End>4181320.5000 551145.2500</End></Line></CoordGeom>\n'
+        '    </Alignment>\n'
+        '  </Alignments>\n'
+        '</LandXML>\n'
+    )
+    pre = audit_landxml_text(sample_xml)
+    assert len(pre) >= 6, pre
+
+    res = scrub_landxml_text(sample_xml)
+    assert res["verified_clean"] is True, res
+    assert res["remaining_leaks"] == 0
+    assert res["coordinate_shift_applied"] is True
+    assert res["relative_geometry_distortion_m"] == 0.0
+    assert res["redactions_by_category"]["coordinate_tuples_shifted"] == 6
+    out = res["scrubbed_landxml"]
+    assert "jsmith" not in out and "jane.doe@apexcivil.com" not in out and "2227" not in out
+    assert "4181200" not in out and "551100" not in out
+    assert "LOCAL_RELATIVE_0_0" in out
+    # Relative vector (120.0000, 45.0000) & elevations (18.4500, 19.9500) preserved with 0.0000m error!
+    assert "0.0000 0.0000 18.4500" in out
+    assert "120.0000 45.0000 19.9500" in out
+
+    with tempfile.TemporaryDirectory() as td:
+        src = Path(td) / "corridor_raw.xml"
+        dst = Path(td) / "corridor_clean.xml"
+        src.write_text(sample_xml, encoding="utf-8")
+        assert audit_file(src)["asset_type"] == "landxml"
+        assert audit_file(src)["clean"] is False
+        fres = scrub_landxml_file(src, dst)
+        assert fres["verified_clean"] is True
+        assert audit_file(dst)["clean"] is True
+
+
+def test_dwg_and_rvt_binary_forensic_metadata_audit() -> None:
+    # Synthetic AutoCAD 2018-2027 (AC1032) binary payload with embedded paths, DWGPROPS & PII
+    dwg_bytes = (
+        b"AC1032\x00\x00\x00\x00\x00\x00"
+        + "LastSavedBy=jane.doe\x00Author=Apex Civil Consultants LLC\x00".encode("utf-16-le")
+        + b"\x00\x00C:\\Users\\jsmith\\Projects\\Pier7\\MasterSurvey.dwg\x00"
+        + b"Contact jane.doe@apexcivil.com GPS 37.774929, -122.419416 CONTRACT-2027-088\x00"
+    )
+    dwg_res = inspect_dwg_binary(dwg_bytes)
+    assert dwg_res["valid_dwg"] is True
+    assert dwg_res["dwg_version_code"] == "AC1032"
+    assert dwg_res["clean"] is False
+    assert dwg_res["exposed_paths_count"] >= 1
+    assert any(f["rule"] == "dwg_summaryinfo_metadata" for f in dwg_res["findings"])
+    assert any(f["rule"] == "dwg_binary_email" for f in dwg_res["findings"])
+
+    # Synthetic Revit OLE2 CFBF (.rvt) binary payload with UTF-16LE BasicFileInfo & TransmissionData
+    rvt_info = (
+        "BasicFileInfo\r\n"
+        "Worksharing: Local\r\n"
+        "Username: jsmith_pe\r\n"
+        "Central Model Path: BIM 360://MetroBridge_DOT/Pier7_Central.rvt\r\n"
+        "Format: 2026\r\n"
+        "Build: 20260412_1515(x64) Autodesk Revit 2026\r\n"
+        "Last Save Path: C:\\Users\\jsmith\\RevitLocal\\Pier7_jsmith.rvt\r\n"
+        "Reviewer: jane.doe@apexcivil.com\r\n"
+    ).encode("utf-16-le")
+    rvt_bytes = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + (b"\x00" * 32) + rvt_info
+    rvt_res = inspect_rvt_binary(rvt_bytes)
+    assert rvt_res["valid_ole2_rvt"] is True
+    assert rvt_res["revit_markers_detected"] is True
+    assert rvt_res["clean"] is False
+    assert rvt_res["exposed_paths_count"] >= 2
+    assert any(f["rule"] == "rvt_basicfileinfo_username" for f in rvt_res["findings"])
+    assert any(f["rule"] == "rvt_central_model_path" for f in rvt_res["findings"])
+
+    with tempfile.TemporaryDirectory() as td:
+        p_dwg = Path(td) / "plan.dwg"
+        p_rvt = Path(td) / "pier7.rvt"
+        p_dwg.write_bytes(dwg_bytes)
+        p_rvt.write_bytes(rvt_bytes)
+        assert audit_file(p_dwg)["asset_type"] == "dwg" and audit_file(p_dwg)["clean"] is False
+        assert audit_file(p_rvt)["asset_type"] == "rvt" and audit_file(p_rvt)["clean"] is False
+        assert audit_cad_binary_file(p_rvt)["valid_ole2_rvt"] is True
+
+
 def test_package_zero_leak_18_rules() -> None:
     hits = []
     for p in PKG_ROOT.rglob("*"):
@@ -357,6 +463,8 @@ if __name__ == "__main__":
         test_batch_compliance_sarif_and_certificate,
         test_ifc_bim_step_audit_and_scrub,
         test_dxf_cad_audit_and_scrub,
+        test_landxml_survey_coordinate_shift_and_scrub,
+        test_dwg_and_rvt_binary_forensic_metadata_audit,
         test_package_zero_leak_18_rules,
     ]
     for fn in tests:

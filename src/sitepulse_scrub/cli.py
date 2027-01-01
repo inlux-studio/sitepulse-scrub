@@ -8,10 +8,12 @@ from pathlib import Path
 
 from . import __version__
 from .batch_compliance import audit_path, batch_scrub_directory, to_sarif_210
+from .cad_binary_audit import audit_cad_binary_file
 from .dxf_scrubber import scrub_dxf_file
 from .eval_runner import evaluate_predictions, load_jsonl, load_open_tasks, run_demo_benchmark
 from .exif_stripper import strip_jpeg_file
 from .ifc_scrubber import scrub_ifc_file, scrub_ifc_text
+from .landxml_scrubber import scrub_landxml_file
 from .licensing import verify_license
 from .mcp_server import run_stdio_server
 from .rules import CAD_LAYOUT_PRESETS, load_policy, sample_policy_template
@@ -72,6 +74,20 @@ def main(argv: list[str] | None = None) -> int:
     p_dxf.add_argument("-o", "--out", type=Path, default=None)
     p_dxf.add_argument("--policy", type=Path, default=None)
     p_dxf.add_argument("--keep-attribs", action="store_true", help="Keep title-block ATTRIB tag values.")
+
+    # scrub-landxml
+    p_lxml = sub.add_parser("scrub-landxml", help="Deterministically scrub LandXML civil survey/terrain CRS, Author/Project PII & shift coordinates to local (0,0) frame (0.0m distortion).")
+    p_lxml.add_argument("src", type=Path)
+    p_lxml.add_argument("-o", "--out", type=Path, default=None)
+    p_lxml.add_argument("--policy", type=Path, default=None)
+    p_lxml.add_argument("--keep-coords", action="store_true", help="Do not shift absolute survey Northing/Easting coordinates.")
+    p_lxml.add_argument("--keep-crs", action="store_true", help="Keep geodetic CoordinateSystem attributes.")
+
+    # audit-cad-binary
+    p_cbin = sub.add_parser("audit-cad-binary", help="Forensically inspect binary AutoCAD .DWG or Revit .RVT/.RFA files for usernames, central model paths, XREF paths & PII (0 upload).")
+    p_cbin.add_argument("src", type=Path)
+    p_cbin.add_argument("--policy", type=Path, default=None)
+    p_cbin.add_argument("--out", type=Path, default=None)
 
     # redact-cad (Pro)
     p_cad = sub.add_parser("redact-cad", help="[Pro] Deep-redact a CAD PDF (title block + PE seals + 0-text raster rebuild).")
@@ -186,6 +202,24 @@ def main(argv: list[str] | None = None) -> int:
             )
             _dump(res)
             return 0 if res["verified_clean"] else 2
+
+        if args.cmd == "scrub-landxml":
+            pol = load_policy(args.policy)
+            res = scrub_landxml_file(
+                args.src,
+                args.out,
+                policy=pol,
+                shift_coordinates=not args.keep_coords,
+                scrub_crs=not args.keep_crs,
+            )
+            _dump(res)
+            return 0 if res["verified_clean"] else 2
+
+        if args.cmd == "audit-cad-binary":
+            pol = load_policy(args.policy)
+            res = audit_cad_binary_file(args.src, policy=pol)
+            _dump(res, args.out)
+            return 0 if res["clean"] else 2
 
         if args.cmd == "redact-cad":
             from .cad_redactor import redact_cad_pdf

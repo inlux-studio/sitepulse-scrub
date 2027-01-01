@@ -13,8 +13,10 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .cad_binary_audit import inspect_dwg_binary, inspect_rvt_binary
 from .dxf_scrubber import audit_dxf_text
 from .ifc_scrubber import audit_ifc_text
+from .landxml_scrubber import audit_landxml_text, is_landxml_text
 from .rules import ScrubPolicy
 from .text_scrubber import audit_text_leaks
 
@@ -23,6 +25,9 @@ PDF_EXTS = {".pdf"}
 VIDEO_EXTS = {".mp4", ".mov", ".m4v"}
 IFC_EXTS = {".ifc"}
 DXF_EXTS = {".dxf"}
+LANDXML_EXTS = {".landxml"}
+DWG_EXTS = {".dwg"}
+RVT_EXTS = {".rvt", ".rfa", ".rte"}
 TEXT_EXTS = {".txt", ".md", ".json", ".jsonl", ".csv", ".tsv", ".yaml", ".yml", ".xml", ".log"}
 
 _PDF_TEXT_RE = re.compile(rb"\bBT\b[\x20-\x7e\r\n\t]{1,800}?\b(?:Tj|TJ)\b")
@@ -210,6 +215,40 @@ def audit_file(path: str | Path, *, policy: ScrubPolicy | None = None) -> dict[s
         dxf_findings = audit_dxf_text(txt, policy=policy)
         result["findings"] = dxf_findings
         result["clean"] = len(dxf_findings) == 0
+        return result
+
+    if ext in LANDXML_EXTS or (ext == ".xml" and is_landxml_text(raw[:4096].decode("utf-8", errors="ignore"))):
+        result["asset_type"] = "landxml"
+        txt = raw.decode("utf-8", errors="replace")
+        lxml_findings = audit_landxml_text(txt, policy=policy)
+        result["findings"] = lxml_findings
+        result["clean"] = len(lxml_findings) == 0
+        return result
+
+    if ext in DWG_EXTS:
+        result["asset_type"] = "dwg"
+        chk = inspect_dwg_binary(raw, policy=policy)
+        result["details"] = {
+            "valid_dwg": chk["valid_dwg"],
+            "dwg_version_code": chk["dwg_version_code"],
+            "autocad_release": chk["autocad_release"],
+            "exposed_paths_count": chk["exposed_paths_count"],
+        }
+        result["findings"] = chk["findings"]
+        result["clean"] = bool(chk["clean"])
+        return result
+
+    if ext in RVT_EXTS:
+        result["asset_type"] = "rvt"
+        chk = inspect_rvt_binary(raw, policy=policy)
+        result["details"] = {
+            "valid_ole2_rvt": chk["valid_ole2_rvt"],
+            "revit_markers_detected": chk["revit_markers_detected"],
+            "basic_file_info": chk["basic_file_info"],
+            "exposed_paths_count": chk["exposed_paths_count"],
+        }
+        result["findings"] = chk["findings"]
+        result["clean"] = bool(chk["clean"])
         return result
 
     if ext in PDF_EXTS:

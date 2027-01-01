@@ -1,15 +1,17 @@
-# `sitepulse-scrub` — SitePulse Guard & Eval by INLUX (`v0.3.0` / Platform `v3.6`)
+# `sitepulse-scrub` — SitePulse Guard & Eval by INLUX (`v0.4.0` / Platform `v3.7`)
 
-> **100% Zero-Upload In-Browser Multi-PDF Batch CAD Redactor + AutoCAD `.DXF` Scrubber + Revit/ArchiCAD `.IFC` BIM Scrubber + Zero-Dependency AEC/Civil AI Privacy CLI, Binary Forensic Leak Gate, Local/Remote MCP Server & Deterministic Civil VLM Eval Harness.**
+> **100% Zero-Upload 6-in-1 In-Browser Engine (Multi-PDF Batch CAD Redactor + AutoCAD `.DXF` + Revit `.IFC` + LandXML `.xml` Survey Coordinate Shifter + Binary `.DWG`/`.RVT` Forensic Auditor + JPEG EXIF) + Zero-Dependency AEC/Civil AI Privacy CLI, 12-Tool Local MCP Server & Deterministic Civil VLM Eval Harness.**
 
-Stop leaking GPS coordinates, project owner titles, protruding red/blue PE seals, AutoCAD `XREF` paths & title-block `ATTRIB` tags, Revit `FILE_NAME` workstation paths, `IFCSITE` DMS coordinates, worker faces, or contract IDs when feeding construction photos, CAD PDFs, `.dxf` drawings, BIM `.ifc` models, and field RFI logs into ChatGPT, Claude, Gemini, or custom VLMs.
+Stop leaking GPS coordinates, State Plane / UTM survey origins, project owner titles, protruding red/blue PE seals, AutoCAD `XREF` paths & title-block `ATTRIB` tags, Revit `BasicFileInfo` usernames & Central Model paths, `IFCSITE` DMS coordinates, worker faces, or contract IDs when feeding construction photos, CAD PDFs, `.dxf`/`.dwg` drawings, BIM `.ifc`/`.rvt` models, LandXML terrain surveys, and field RFI logs into ChatGPT, Claude, Gemini, or custom VLMs.
 
 - **Try in 3 Seconds — Zero-Upload Browser Multi-PDF CAD Redactor & Batch ZIP (0 bytes uploaded)**: [https://starter.sitepulsefoundry.com/#cad-redactor](https://starter.sitepulsefoundry.com/#cad-redactor)
-- **NEW in v0.3.0 / v3.6 — Zero-Upload AutoCAD `.DXF` Redactor & XREF Path Scrubber (100% vector geometry intact)**: [https://starter.sitepulsefoundry.com/#dxf-scrubber](https://starter.sitepulsefoundry.com/#dxf-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/dxf-cad-redaction/))
+- **NEW in v0.4.0 / v3.7 — Zero-Upload LandXML Civil Survey & Terrain Coordinate Shifter (0.0m distortion)**: [https://starter.sitepulsefoundry.com/#landxml-scrubber](https://starter.sitepulsefoundry.com/#landxml-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/landxml-survey-redaction/))
+- **NEW in v0.4.0 / v3.7 — Zero-Upload Binary AutoCAD `.DWG` & Revit `.RVT`/`.RFA` Metadata Leak Auditor**: [https://starter.sitepulsefoundry.com/#dwg-rvt-auditor](https://starter.sitepulsefoundry.com/#dwg-rvt-auditor) ([Guide](https://starter.sitepulsefoundry.com/vs/dwg-rvt-metadata-audit/))
+- **Zero-Upload AutoCAD `.DXF` Redactor & XREF Path Scrubber (100% vector geometry intact)**: [https://starter.sitepulsefoundry.com/#dxf-scrubber](https://starter.sitepulsefoundry.com/#dxf-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/dxf-cad-redaction/))
 - **Zero-Upload Revit / ArchiCAD / Tekla `.IFC` BIM Scrubber (3D geometry 100% intact)**: [https://starter.sitepulsefoundry.com/#ifc-scrubber](https://starter.sitepulsefoundry.com/#ifc-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/bim-ifc-redaction/))
 - **Compliance Playbooks**: [CMMC & DOT Air-Gapped Redaction](https://starter.sitepulsefoundry.com/vs/cmmc-dot-cad-redaction/) · [EU AI Act & GDPR AEC Gate](https://starter.sitepulsefoundry.com/vs/eu-ai-act-aec-compliance/)
-- **Remote Streamable HTTP MCP Endpoint (Official Global MCP Registry ACTIVE · 8 Tools)**: `https://starter.sitepulsefoundry.com/mcp`
-- **Local Air-Gapped Stdio MCP Server (10 Tools incl. `scrub_dxf_cad` & `scrub_ifc_bim`)**: `python -m sitepulse_scrub mcp`
+- **Remote Streamable HTTP MCP Endpoint (Official Global MCP Registry ACTIVE · 10 Tools)**: `https://starter.sitepulsefoundry.com/mcp`
+- **Local Air-Gapped Stdio MCP Server (12 Tools incl. `scrub_landxml_survey`, `audit_cad_binary_metadata`, `scrub_dxf_cad`, `scrub_ifc_bim`)**: `python -m sitepulse_scrub mcp`
 - **LLM / Agent Discovery**: [`/llms.txt`](https://starter.sitepulsefoundry.com/llms.txt) · [`/.well-known/ai-catalog.json`](https://starter.sitepulsefoundry.com/.well-known/ai-catalog.json) · [`/mcp/server-card.json`](https://starter.sitepulsefoundry.com/mcp/server-card.json) · [`/.well-known/agent-card.json`](https://starter.sitepulsefoundry.com/.well-known/agent-card.json) · [`/openapi.json`](https://starter.sitepulsefoundry.com/openapi.json)
 
 ---
@@ -19,7 +21,7 @@ Stop leaking GPS coordinates, project owner titles, protruding red/blue PE seals
 ```bash
 pip install sitepulse-scrub
 # Or direct zero-dependency wheel mirror:
-# pip install https://starter.sitepulsefoundry.com/releases/sitepulse_scrub-0.3.0-py3-none-any.whl
+# pip install https://starter.sitepulsefoundry.com/releases/sitepulse_scrub-0.4.0-py3-none-any.whl
 
 sitepulse-scrub --version
 python -m sitepulse_scrub eval --demo
@@ -83,10 +85,16 @@ sitepulse-scrub scrub-text field_log.jsonl -o field_log_clean.jsonl --policy sit
 # 4. Zero-dependency ISO-10303-21 IFC / Revit / Tekla BIM STEP scrubber (0 geometry loss)
 sitepulse-scrub scrub-ifc Pier7_Struct_raw.ifc -o Pier7_Struct_clean.ifc
 
-# 5. [NEW v0.3.0] Zero-dependency AutoCAD / Civil 3D ASCII .DXF scrubber (XREF paths, $PROJECTNAME, ATTRIBs, PII)
+# 5. Zero-dependency AutoCAD / Civil 3D ASCII .DXF scrubber (XREF paths, $PROJECTNAME, ATTRIBs, PII)
 sitepulse-scrub scrub-dxf Pier7_Plan_raw.dxf -o Pier7_Plan_clean.dxf
 
-# 6. Run the deterministic 12-task Civil & Physical AI VLM Evaluation Harness
+# 6. [NEW v0.4.0] Zero-dependency LandXML civil survey scrubber (shifts Northing/Easting to local 0,0 with 0.0m distortion)
+sitepulse-scrub scrub-landxml Highway_Survey_raw.xml -o Highway_Survey_clean.xml
+
+# 7. [NEW v0.4.0] Forensic binary metadata leak audit for proprietary AutoCAD .DWG & Revit .RVT/.RFA
+sitepulse-scrub audit-cad-binary Bridge_Model.rvt
+
+# 8. Run the deterministic 12-task Civil & Physical AI VLM Evaluation Harness
 sitepulse-scrub eval --demo
 sitepulse-scrub eval --predictions my_vlm_outputs.jsonl --out scorecard.json
 
@@ -106,7 +114,8 @@ sitepulse-scrub batch-scrub ./raw_project -o ./clean_project --redact-cad --reda
 
 | Product | Price | Included Capabilities |
 | :--- | :--- | :--- |
-| **SitePulse Guard Free (Browser + OSS)** | **$0** | **100% browser-local CAD PDF redactor (Page 1 free, 0 upload)**, lossless JPEG EXIF strip, binary leak audit (up to 100 files), AEC text/JSONL scrubbing, 12-task open Eval Harness, local stdio MCP + remote Edge MCP |
+| **SitePulse Guard Free (Browser + OSS)** | **$0** | **100% browser-local 6-in-1 privacy engine** (CAD PDF Page 1, AutoCAD `.DXF`, Revit `.IFC`, LandXML `.xml`, Binary `.DWG`/`.RVT` Audit, JPEG EXIF), binary leak audit (up to 100 files), AEC text/JSONL scrubbing, 12-task open Eval Harness, 12-tool local stdio MCP + 10-tool remote Edge MCP |
+| **SitePulse Guard Multi-Page Pass** | **$19 one-time** | **14-day Pro key (no subscription)**: unlocks unlimited multi-page CAD PDF redaction, Batch ZIP + Combined SHA-256 Audit Certificate & unwatermarked export |
 | **SitePulse Guard Pro** | **$29 / mo** | Multi-page unwatermarked browser CAD PDF export + air-gapped CLI CAD PDF title-block & PE-seal blackout (0-text raster rebuild), visual site-photo redaction, unlimited batch directory scrubbing, SARIF 2.1.0 + SHA-256 Zero-Leak Compliance Certificate, Polar + offline Ed25519 key |
 | **SitePulse Guard Team** | **$99 / mo** | Everything in Pro + 5 CI/CD seats, air-gapped offline Ed25519 enterprise keys, multi-project policy inheritance |
 | **Batch v3 Academic Eval Pack** | **$199 one-time** | 100 Gold Civil QA/QC Causal Pairs + CAD RFI Revision Pairs + deterministic harness (`98.06 MB`) |
