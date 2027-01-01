@@ -1,0 +1,405 @@
+"""Zero-dependency Model Context Protocol (MCP) JSON-RPC 2.0 Stdio Server for SitePulse Guard & Eval.
+
+Connects directly to Claude Code, Cursor, Windsurf, Codex CLI, and any MCP client over local stdio
+so confidential blueprints, site photos, and contract logs are audited and scrubbed 100% locally.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .batch_compliance import audit_path, batch_scrub_directory
+from .binary_audit import audit_file
+from .eval_runner import evaluate_predictions, load_open_tasks, run_demo_benchmark
+from .exif_stripper import strip_jpeg_file
+from .licensing import UPGRADE_URL, verify_license
+from .rules import CAD_LAYOUT_PRESETS, ScrubPolicy, load_policy, sample_policy_template
+from .text_scrubber import audit_text_leaks, scrub_text
+
+MCP_PROTOCOL_VERSION = "2025-03-26"
+
+SERVER_INFO: dict[str, Any] = {
+    "name": "sitepulse-guard-eval-mcp",
+    "version": __version__,
+    "title": "SitePulse Guard & Eval by INLUX — Local AEC Privacy Scrubber, Forensic Leak Gate & Civil VLM Eval",
+    "websiteUrl": "https://starter.sitepulsefoundry.com/",
+}
+
+MCP_TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "audit_aec_asset",
+        "description": (
+            "Free local forensic leak gate. Inspect a local file or directory (JPEG EXIF/GPS markers, "
+            "PDF embedded text layers/metadata/PII, MP4 audio/GPS atoms, or text/JSONL/CSV PII & coordinates) "
+            "BEFORE uploading to any LLM, VLM, client portal, or training pipeline."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Absolute or relative path to a file or directory."},
+                "policy_path": {"type": "string", "description": "Optional JSON/YAML custom blocklist policy path."},
+            },
+            "required": ["path"],
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Audit Local AEC File or Directory", "readOnlyHint": True, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "strip_image_metadata",
+        "description": (
+            "Free lossless binary JPEG EXIF/GPS/XMP/IPTC/Comment stripper. Removes all metadata segments "
+            "without recompressing pixels and verifies 0 residual metadata markers."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_path": {"type": "string", "description": "Input JPEG file path."},
+                "dst_path": {"type": "string", "description": "Output JPEG file path (defaults to in-place if omitted)."},
+            },
+            "required": ["src_path"],
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Strip JPEG EXIF & GPS Losslessly", "readOnlyHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "scrub_aec_text",
+        "description": (
+            "Free deterministic AEC text/RFI/JSONL scrubber. Redacts emails, phones, GPS/survey coordinates, "
+            "contract/permit IDs, street addresses, dates, and optional custom client/site/project blocklists."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Raw engineering text, RFI note, or JSONL snippet."},
+                "custom_entities": {"type": "array", "items": {"type": "string"}, "description": "Optional company/agency names to replace with [ORG_01]."},
+                "custom_sites": {"type": "array", "items": {"type": "string"}, "description": "Optional site/bridge/station names to replace with [SITE_01]."},
+                "custom_projects": {"type": "array", "items": {"type": "string"}, "description": "Optional project IDs to replace with [PROJECT_01]."},
+                "audit_only": {"type": "boolean", "default": False, "description": "If true, only report leaks without returning scrubbed text."},
+            },
+            "required": ["text"],
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Scrub AEC Text & Coordinates", "readOnlyHint": True, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "eval_aec_benchmark",
+        "description": (
+            "Free deterministic Civil & Physical AI VLM Evaluation Harness. Fetch the 12 clean open benchmark tasks "
+            "(Track A: QA/QC Causal Closure, Track B: CAD RFI Spec-Delta), run the smoke demo, or score model predictions."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list_tasks", "demo", "score"], "default": "list_tasks"},
+                "track": {"type": "string", "enum": ["qaqc_causal_closure", "cad_rfi_reasoning"]},
+                "predictions": {
+                    "type": "array",
+                    "description": "Array of prediction objects keyed by task_id (required when action='score').",
+                    "items": {"type": "object", "additionalProperties": True},
+                },
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Run Deterministic Civil AI Eval Harness", "readOnlyHint": True, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "redact_cad_pdf",
+        "description": (
+            "SitePulse Guard Pro ($29/mo) local CAD drawing deep redactor. Blackouts ISO-19650 / ANSI-US / APAC-Metric "
+            "title blocks, detects protruding red/blue PE seals, captures vector text PII, and rebuilds a 0-metadata, "
+            "0-text-layer raster PDF locally."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_pdf": {"type": "string"},
+                "dst_pdf": {"type": "string"},
+                "preset": {"type": "string", "enum": sorted(CAD_LAYOUT_PRESETS.keys()), "default": "iso-19650"},
+                "policy_path": {"type": "string"},
+                "license_key": {"type": "string", "description": "Optional SPG- or Polar license key (defaults to SITEPULSE_LICENSE_KEY env)."},
+            },
+            "required": ["src_pdf", "dst_pdf"],
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Deep-Redact CAD PDF Drawing (Pro)", "readOnlyHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "redact_site_photo",
+        "description": (
+            "SitePulse Guard Pro ($29/mo) local construction site photo redactor. Masks faces, whiteboards/signboards "
+            "(when OCR extra installed), and strips all EXIF/GPS metadata locally."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_image": {"type": "string"},
+                "dst_image": {"type": "string"},
+                "license_key": {"type": "string"},
+            },
+            "required": ["src_image", "dst_image"],
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Visually Redact Construction Site Photo (Pro)", "readOnlyHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "batch_compliance_scrub",
+        "description": (
+            "SitePulse Guard Pro/Team ($29/$99/mo) recursive directory sanitizer. Scrubs an entire AEC project folder "
+            "and emits a GitHub-compatible SARIF 2.1.0 report + SHA-256 Zero-Leak Compliance Certificate (JSON & HTML)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_dir": {"type": "string"},
+                "out_dir": {"type": "string"},
+                "policy_path": {"type": "string"},
+                "redact_cad": {"type": "boolean", "default": False},
+                "redact_photos": {"type": "boolean", "default": False},
+                "license_key": {"type": "string"},
+            },
+            "required": ["src_dir", "out_dir"],
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Batch Directory Scrub + SARIF & Certificate (Pro)", "readOnlyHint": False, "idempotentHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "check_license_status",
+        "description": (
+            "Verify current SitePulse Guard license status (offline Ed25519 SPG- key or Polar.sh native key), "
+            "inspect unlocked entitlements, and view pricing tiers for Pro ($29/mo), Team ($99/mo), and v3 Eval Packs ($199/$790)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "license_key": {"type": "string", "description": "Optional key to validate instead of env/config key."},
+                "allow_network": {"type": "boolean", "default": False},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Check SitePulse License & Tiers", "readOnlyHint": True, "idempotentHint": True, "openWorldHint": False},
+    },
+]
+
+
+def _ok(req_id: Any, result: Any) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+
+def _err(req_id: Any, code: int, message: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+
+class SitePulseMCPHandler:
+    """Stateless JSON-RPC 2.0 handler for SitePulse Guard & Eval MCP server."""
+
+    def handle_request(self, payload: Any) -> dict[str, Any] | list[dict[str, Any]] | None:
+        if isinstance(payload, list):
+            out = [r for r in (self._handle_one(item) for item in payload) if r is not None]
+            return out if out else None
+        return self._handle_one(payload)
+
+    def _handle_one(self, req: Any) -> dict[str, Any] | None:
+        if not isinstance(req, dict) or req.get("jsonrpc") != "2.0":
+            return _err(None, -32600, "Invalid Request: expected JSON-RPC 2.0 object.")
+
+        req_id = req.get("id")
+        method = req.get("method")
+        params = req.get("params") or {}
+
+        if not isinstance(method, str):
+            return _err(req_id, -32600, "Invalid Request: missing string 'method'.")
+
+        if method.startswith("notifications/"):
+            return None
+
+        if method == "initialize":
+            cver = params.get("protocolVersion") if isinstance(params, dict) else None
+            ver = cver if cver in ("2024-11-05", "2025-03-26") else MCP_PROTOCOL_VERSION
+            return _ok(
+                req_id,
+                {
+                    "protocolVersion": ver,
+                    "capabilities": {
+                        "tools": {"listChanged": False},
+                        "resources": {"subscribe": False, "listChanged": False},
+                    },
+                    "serverInfo": SERVER_INFO,
+                    "instructions": (
+                        "Always run `audit_aec_asset` or `scrub_aec_text` BEFORE sending civil engineering photos, "
+                        "CAD PDFs, RFIs, or site logs to external LLMs/VLMs. Use `eval_aec_benchmark` to score "
+                        "model reasoning deterministically against SitePulse Civil AI tasks."
+                    ),
+                },
+            )
+
+        if method == "ping":
+            return _ok(req_id, {})
+
+        if method == "tools/list":
+            return _ok(req_id, {"tools": MCP_TOOLS})
+
+        if method == "resources/list":
+            return _ok(
+                req_id,
+                {
+                    "resources": [
+                        {
+                            "uri": "sitepulse://policy-template/iso-19650",
+                            "name": "Sample AEC Privacy Policy (ISO-19650)",
+                            "description": "Ready-to-edit JSON privacy policy for civil/AEC scrubbing.",
+                            "mimeType": "application/json",
+                        },
+                        {
+                            "uri": "sitepulse://eval/open-tasks",
+                            "name": "SitePulse 12 Open Civil AI Benchmark Tasks",
+                            "description": "Track A (QA/QC Causal Closure) + Track B (CAD RFI Spec-Delta).",
+                            "mimeType": "application/json",
+                        },
+                    ]
+                },
+            )
+
+        if method == "resources/read":
+            uri = params.get("uri") if isinstance(params, dict) else None
+            if uri == "sitepulse://policy-template/iso-19650":
+                return _ok(req_id, {"contents": [{"uri": uri, "mimeType": "application/json", "text": json.dumps(sample_policy_template("iso-19650"), indent=2)}]})
+            if uri == "sitepulse://eval/open-tasks":
+                return _ok(req_id, {"contents": [{"uri": uri, "mimeType": "application/json", "text": json.dumps(load_open_tasks(), ensure_ascii=False, indent=2)}]})
+            return _err(req_id, -32602, f"Unknown resource URI: {uri!r}")
+
+        if method == "tools/call":
+            if not isinstance(params, dict):
+                return _err(req_id, -32602, "tools/call requires an object 'params'.")
+            name = str(params.get("name") or "")
+            args = params.get("arguments") or {}
+            if not isinstance(args, dict):
+                return _err(req_id, -32602, "tools/call 'arguments' must be an object.")
+            return _ok(req_id, self._exec_tool(name, args))
+
+        return _err(req_id, -32601, f"Method not found: {method!r}")
+
+    def _wrap(self, data: Any, is_error: bool = False) -> dict[str, Any]:
+        return {
+            "content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False, indent=2)}],
+            "structuredContent": data if isinstance(data, dict) else {"result": data},
+            "isError": is_error,
+        }
+
+    def _exec_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            if name == "audit_aec_asset":
+                pol = load_policy(args.get("policy_path"))
+                p = Path(str(args["path"]))
+                data = audit_file(p, policy=pol) if p.is_file() else audit_path(p, policy=pol, allow_network=False)
+                return self._wrap(data)
+
+            if name == "strip_image_metadata":
+                data = strip_jpeg_file(args["src_path"], args.get("dst_path"))
+                return self._wrap(data)
+
+            if name == "scrub_aec_text":
+                pol = ScrubPolicy(
+                    custom_entities=list(args.get("custom_entities") or []),
+                    custom_sites=list(args.get("custom_sites") or []),
+                    custom_projects=list(args.get("custom_projects") or []),
+                )
+                txt = str(args.get("text") or "")
+                if args.get("audit_only"):
+                    leaks = audit_text_leaks(txt, policy=pol)
+                    return self._wrap({"leak_count": len(leaks), "verified_clean": len(leaks) == 0, "leaks": leaks})
+                return self._wrap(scrub_text(txt, policy=pol))
+
+            if name == "eval_aec_benchmark":
+                action = str(args.get("action") or "list_tasks")
+                tasks = load_open_tasks(track=args.get("track"))
+                if action == "list_tasks":
+                    return self._wrap({"task_count": len(tasks), "tasks": tasks})
+                if action == "demo":
+                    return self._wrap(run_demo_benchmark(tasks))
+                if action == "score":
+                    preds = args.get("predictions") or []
+                    by_id = {str(p["task_id"]): p for p in preds if isinstance(p, dict) and "task_id" in p}
+                    return self._wrap(evaluate_predictions(tasks, by_id))
+                return self._wrap({"error": f"Unknown action: {action}"}, is_error=True)
+
+            if name == "redact_cad_pdf":
+                from .cad_redactor import redact_cad_pdf
+
+                pol = load_policy(args.get("policy_path"), preset=str(args.get("preset") or "iso-19650"))
+                res = redact_cad_pdf(
+                    args["src_pdf"],
+                    args["dst_pdf"],
+                    policy=pol,
+                    license_key=args.get("license_key"),
+                    allow_network=False,
+                )
+                return self._wrap(res)
+
+            if name == "redact_site_photo":
+                from .photo_redactor import redact_site_photo
+
+                res = redact_site_photo(
+                    args["src_image"],
+                    args["dst_image"],
+                    license_key=args.get("license_key"),
+                    allow_network=False,
+                )
+                return self._wrap(res)
+
+            if name == "batch_compliance_scrub":
+                pol = load_policy(args.get("policy_path"))
+                res = batch_scrub_directory(
+                    args["src_dir"],
+                    args["out_dir"],
+                    policy=pol,
+                    license_key=args.get("license_key"),
+                    allow_network=False,
+                    redact_cad=bool(args.get("redact_cad", False)),
+                    redact_photos=bool(args.get("redact_photos", False)),
+                )
+                return self._wrap(res)
+
+            if name == "check_license_status":
+                st = verify_license(args.get("license_key"), allow_network=bool(args.get("allow_network", False)))
+                payload = st.to_dict()
+                payload["pricing"] = {
+                    "guard_free": "$0/mo (OSS core: single-file audit, lossless EXIF strip, text scrub, 12-task eval, local MCP)",
+                    "guard_pro": "$29/mo (CAD title-block/PE-seal redaction, photo face/whiteboard redaction, batch dir scrub, SARIF & Zero-Leak Certificate)",
+                    "guard_team": "$99/mo (5 CI seats, policy inheritance, air-gapped offline Ed25519 keys)",
+                    "eval_academic_v3": "$199 one-time (100 Gold Civil QA/QC + CAD RFI pairs + deterministic harness)",
+                    "eval_commercial_v3": "$790 one-time (Full cleaned v3 Eval & SFT Seed corpus)",
+                    "storefront": UPGRADE_URL,
+                }
+                return self._wrap(payload)
+
+            return self._wrap({"error": f"Unknown tool: {name!r}"}, is_error=True)
+        except PermissionError as exc:
+            return self._wrap({"error": "PRO_LICENSE_REQUIRED", "message": str(exc), "upgrade_url": UPGRADE_URL}, is_error=True)
+        except Exception as exc:
+            return self._wrap({"error": type(exc).__name__, "message": str(exc)}, is_error=True)
+
+
+def run_stdio_server() -> int:
+    """Run line-delimited JSON-RPC 2.0 MCP server on stdin/stdout."""
+    handler = SitePulseMCPHandler()
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except json.JSONDecodeError as exc:
+            resp: Any = _err(None, -32700, f"Parse error: {exc}")
+        else:
+            resp = handler.handle_request(req)
+        if resp is not None:
+            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_stdio_server())

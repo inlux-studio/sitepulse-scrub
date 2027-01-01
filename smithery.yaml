@@ -1,0 +1,16 @@
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties:
+      sitepulseLicenseKey:
+        type: string
+        title: SitePulse Guard Pro/Team License Key (Optional)
+        description: Optional Polar.sh ILX- or offline Ed25519 SPG- license key to unlock Pro CAD/Photo redaction & batch certificates. Leave empty for Free OSS Core.
+        default: ""
+  commandFunction: |-
+    (config) => ({
+      command: "sitepulse-scrub",
+      args: ["mcp"],
+      env: config.sitepulseLicenseKey ? { SITEPULSE_LICENSE_KEY: config.sitepulseLicenseKey } : {}
+    })

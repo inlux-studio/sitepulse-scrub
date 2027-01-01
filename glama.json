@@ -1,0 +1,11 @@
+{
+  "$schema": "https://glama.ai/mcp/schemas/connector.json",
+  "maintainers": ["sitepulse-inlux"],
+  "name": "sitepulse-guard-eval-mcp",
+  "description": "Zero-dependency AEC/Civil AI privacy scrubber, binary EXIF/PDF/MP4 forensic leak gate, CAD title-block & PE-seal redactor, and deterministic Civil VLM evaluation harness.",
+  "homepage": "https://starter.sitepulsefoundry.com/",
+  "remote": {
+    "transport": "streamable-http",
+    "url": "https://starter.sitepulsefoundry.com/mcp"
+  }
+}

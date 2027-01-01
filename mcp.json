@@ -1,0 +1,38 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.sitepulsefoundry.starter/sitepulse-guard-eval",
+  "description": "AEC/Civil AI privacy scrubber, binary EXIF/PDF/MP4 leak gate, CAD/photo redactor & deterministic VLM eval harness by SitePulse by INLUX.",
+  "version": "0.1.0",
+  "websiteUrl": "https://starter.sitepulsefoundry.com/",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "sitepulse-scrub",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "SITEPULSE_LICENSE_KEY",
+          "description": "Optional Polar or offline Ed25519 key for Pro/Team CAD, photo & batch compliance features.",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://starter.sitepulsefoundry.com/mcp"
+    }
+  ]
+}

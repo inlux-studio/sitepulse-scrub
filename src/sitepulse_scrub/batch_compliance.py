@@ -1,0 +1,302 @@
+"""Directory forensic audit, Pro batch compliance scrubbing, SARIF 2.1.0 & Zero-Leak Certificates."""
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .binary_audit import IMAGE_EXTS, PDF_EXTS, TEXT_EXTS, VIDEO_EXTS, audit_file
+from .exif_stripper import strip_jpeg_file
+from .licensing import FREE_AUDIT_FILE_LIMIT, UPGRADE_URL, require_entitlement, verify_license
+from .rules import ScrubPolicy
+from .text_scrubber import scrub_text_file
+
+SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", ".venv", "node_modules"}
+SUPPORTED_EXTS = IMAGE_EXTS | PDF_EXTS | VIDEO_EXTS | TEXT_EXTS
+
+
+def _collect_files(target: Path) -> list[Path]:
+    if target.is_file():
+        return [target]
+    files: list[Path] = []
+    for root, dirs, filenames in os.walk(target, onerror=lambda _e: None):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        for fn in sorted(filenames):
+            fp = Path(root) / fn
+            if fp.suffix.lower() in SUPPORTED_EXTS:
+                files.append(fp)
+    return files
+
+
+def audit_path(
+    target_path: str | Path,
+    *,
+    policy: ScrubPolicy | None = None,
+    license_key: str | None = None,
+    allow_network: bool = True,
+) -> dict[str, Any]:
+    """Forensically audit a file or directory (Free scans up to 100 files; Pro/Team unlimited)."""
+    target = Path(target_path)
+    if not target.exists():
+        raise FileNotFoundError(f"Path not found: {target}")
+
+    lic = verify_license(license_key, allow_network=allow_network)
+    all_files = _collect_files(target)
+    truncated = False
+    scanned_files = all_files
+    if (not lic.allows("batch_scrub")) and len(all_files) > FREE_AUDIT_FILE_LIMIT:
+        scanned_files = all_files[:FREE_AUDIT_FILE_LIMIT]
+        truncated = True
+
+    results: list[dict[str, Any]] = []
+    leak_files = 0
+    total_findings = 0
+    for fp in scanned_files:
+        rec = audit_file(fp, policy=policy)
+        results.append(rec)
+        if not rec["clean"]:
+            leak_files += 1
+            total_findings += len(rec["findings"])
+
+    return {
+        "brand": "SitePulse by INLUX",
+        "audited_at_utc": datetime.now(timezone.utc).isoformat(),
+        "target": str(target),
+        "license_tier": lic.tier,
+        "total_discovered_files": len(all_files),
+        "files_scanned": len(scanned_files),
+        "truncated_by_free_limit": truncated,
+        "free_limit": FREE_AUDIT_FILE_LIMIT,
+        "clean_files": len(scanned_files) - leak_files,
+        "files_with_leaks": leak_files,
+        "total_findings": total_findings,
+        "overall_zero_leak_passed": leak_files == 0 and not truncated,
+        "upgrade_hint": (
+            f"Found {total_findings} privacy/metadata findings across {leak_files} files. "
+            f"Auto-remediate entire directories (CAD PDFs, site photos, text) + emit SARIF & Zero-Leak Certificate "
+            f"with SitePulse Guard Pro ($29/mo): {UPGRADE_URL}"
+            if (leak_files > 0 or truncated) and not lic.allows("batch_scrub")
+            else ""
+        ),
+        "files": results,
+    }
+
+
+def to_sarif_210(audit_report: dict[str, Any]) -> dict[str, Any]:
+    """Convert an audit report into a GitHub Code Scanning / CI compliant SARIF 2.1.0 document."""
+    sarif_results: list[dict[str, Any]] = []
+    rule_ids: set[str] = set()
+    for fobj in audit_report.get("files", []):
+        rel_uri = str(fobj.get("filename") or fobj.get("path") or "unknown").replace("\\", "/")
+        for finding in fobj.get("findings", []):
+            rid = f"SPG/{finding.get('rule', 'privacy_leak')}"
+            rule_ids.add(rid)
+            level = "error" if finding.get("severity") == "error" else "warning"
+            loc: dict[str, Any] = {"physicalLocation": {"artifactLocation": {"uri": rel_uri}}}
+            if "line" in finding:
+                loc["physicalLocation"]["region"] = {"startLine": int(finding["line"])}
+            sarif_results.append({
+                "ruleId": rid,
+                "level": level,
+                "message": {"text": str(finding.get("message", "Privacy leak detected"))},
+                "locations": [loc],
+            })
+
+    return {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "SitePulse Guard",
+                        "informationUri": "https://starter.sitepulsefoundry.com/",
+                        "version": "0.1.0",
+                        "rules": [
+                            {"id": rid, "shortDescription": {"text": f"SitePulse AEC Privacy Gate ({rid})"}}
+                            for rid in sorted(rule_ids)
+                        ],
+                    }
+                },
+                "results": sarif_results,
+            }
+        ],
+    }
+
+
+def build_compliance_certificate(
+    audit_report: dict[str, Any],
+    *,
+    license_tier: str,
+    license_key_id: str,
+) -> tuple[dict[str, Any], str]:
+    """Generate a tamper-evident JSON + standalone HTML Zero-Leak Compliance Certificate."""
+    ts = datetime.now(timezone.utc).isoformat()
+    digest_src = json.dumps(
+        {
+            "audited_at_utc": audit_report.get("audited_at_utc"),
+            "files": [
+                {"filename": f.get("filename"), "sha256": f.get("sha256"), "clean": f.get("clean")}
+                for f in audit_report.get("files", [])
+            ],
+        },
+        sort_keys=True,
+    ).encode("utf-8")
+    cert_id = "SPG-CERT-" + hashlib.sha256(digest_src).hexdigest()[:16].upper()
+    passed = bool(audit_report.get("overall_zero_leak_passed"))
+
+    cert_json = {
+        "certificate_id": cert_id,
+        "schema": "sitepulse-zero-leak-certificate/1.0",
+        "issuer": "SitePulse Guard by INLUX",
+        "issued_at_utc": ts,
+        "verdict": "ZERO_LEAK_PASSED" if passed else "LEAKS_REMAINING",
+        "license_tier": license_tier,
+        "license_key_id": license_key_id,
+        "files_verified": audit_report.get("files_scanned", 0),
+        "clean_files": audit_report.get("clean_files", 0),
+        "files_with_leaks": audit_report.get("files_with_leaks", 0),
+        "manifest_sha256": hashlib.sha256(digest_src).hexdigest(),
+        "assets": [
+            {
+                "filename": f.get("filename"),
+                "asset_type": f.get("asset_type"),
+                "sha256": f.get("sha256"),
+                "clean": f.get("clean"),
+                "finding_count": len(f.get("findings", [])),
+            }
+            for f in audit_report.get("files", [])
+        ],
+    }
+
+    badge_bg = "#059669" if passed else "#DC2626"
+    rows_html = "\n".join(
+        f"<tr><td>{html.escape(str(a['filename']))}</td><td>{html.escape(str(a['asset_type']))}</td>"
+        f"<td style='font-family:monospace;font-size:12px;'>{html.escape(str(a['sha256'])[:16])}...</td>"
+        f"<td>{'PASS' if a['clean'] else 'FAIL (' + str(a['finding_count']) + ')'}</td></tr>"
+        for a in cert_json["assets"]
+    )
+    cert_html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><title>SitePulse Zero-Leak Compliance Certificate ({cert_id})</title>
+<style>
+body{{font-family:-apple-system,BlinkMacSystemFont,'Inter',sans-serif;background:#F5F4F0;color:#0F172A;margin:0;padding:32px;}}
+.card{{max-width:860px;margin:auto;background:#fff;border:1px solid #E4E2DC;border-radius:14px;padding:32px;}}
+.badge{{display:inline-block;padding:5px 12px;border-radius:999px;background:{badge_bg};color:#fff;font-weight:700;font-size:12px;}}
+table{{width:100%;border-collapse:collapse;margin-top:20px;font-size:13.5px;}}
+th,td{{padding:10px 12px;border-bottom:1px solid #E4E2DC;text-align:left;}}
+th{{background:#F8FAFC;font-size:12px;color:#64748B;text-transform:uppercase;}}
+</style>
+</head>
+<body>
+<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:center;">
+    <div><strong>SITEPULSE GUARD BY INLUX</strong><h1 style="margin:6px 0 4px;">Zero-Leak Compliance Certificate</h1></div>
+    <span class="badge">{cert_json['verdict']}</span>
+  </div>
+  <p style="color:#475569;font-size:13.5px;">Certificate ID: <code>{cert_id}</code> &middot; Issued: {ts} &middot; Tier: {license_tier.upper()} &middot; Manifest SHA-256: <code>{cert_json['manifest_sha256']}</code></p>
+  <p>Files Verified: <strong>{cert_json['files_verified']}</strong> &middot; Clean: <strong>{cert_json['clean_files']}</strong> &middot; Remaining Leaks: <strong>{cert_json['files_with_leaks']}</strong></p>
+  <table><thead><tr><th>File</th><th>Type</th><th>SHA-256</th><th>Status</th></tr></thead><tbody>{rows_html}</tbody></table>
+</div>
+</body></html>"""
+    return cert_json, cert_html
+
+
+def batch_scrub_directory(
+    src_dir: str | Path,
+    out_dir: str | Path,
+    *,
+    policy: ScrubPolicy | None = None,
+    license_key: str | None = None,
+    allow_network: bool = True,
+    redact_cad: bool = False,
+    redact_photos: bool = False,
+    emit_sarif: bool = True,
+    emit_certificate: bool = True,
+) -> dict[str, Any]:
+    """Pro recursive directory scrubber + post-scrub zero-leak verification + SARIF/Certificate."""
+    lic = require_entitlement("batch_scrub", license_key, allow_network=allow_network)
+    src = Path(src_dir)
+    out = Path(out_dir)
+    if not src.exists():
+        raise FileNotFoundError(f"Source directory not found: {src}")
+    out.mkdir(parents=True, exist_ok=True)
+    pol = policy or ScrubPolicy()
+
+    files = _collect_files(src)
+    processed: list[dict[str, Any]] = []
+
+    for fp in files:
+        rel = fp.relative_to(src) if src.is_dir() else Path(fp.name)
+        dst = out / rel
+        ext = fp.suffix.lower()
+
+        if ext in IMAGE_EXTS:
+            if redact_photos:
+                from .photo_redactor import redact_site_photo
+
+                info = redact_site_photo(fp, dst, policy=pol, license_key=license_key, allow_network=allow_network)
+                processed.append({"file": str(rel), "action": "redact_photo", "ok": info["verified_zero_exif"]})
+            else:
+                info = strip_jpeg_file(fp, dst)
+                processed.append({"file": str(rel), "action": "strip_exif_lossless", "ok": info["verified_clean"]})
+        elif ext in TEXT_EXTS:
+            info = scrub_text_file(fp, dst, policy=pol)
+            processed.append({"file": str(rel), "action": "scrub_text", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
+        elif ext in PDF_EXTS:
+            if redact_cad:
+                from .cad_redactor import redact_cad_pdf
+
+                info = redact_cad_pdf(fp, dst, policy=pol, license_key=license_key, allow_network=allow_network)
+                processed.append({"file": str(rel), "action": "redact_cad_pdf", "ok": info["verified_zero_text_and_metadata"]})
+            else:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(fp.read_bytes())
+                processed.append({"file": str(rel), "action": "copied_pdf_audit_only", "ok": True})
+        else:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(fp.read_bytes())
+            processed.append({"file": str(rel), "action": "copied_binary", "ok": True})
+
+    post_audit = audit_path(out, policy=pol, license_key=license_key, allow_network=allow_network)
+    outputs_written: dict[str, str] = {}
+
+    if emit_sarif:
+        sarif_path = out / "sitepulse_audit.sarif.json"
+        sarif_path.write_text(json.dumps(to_sarif_210(post_audit), indent=2) + "\n", encoding="utf-8")
+        outputs_written["sarif"] = str(sarif_path)
+
+    cert_summary: dict[str, Any] | None = None
+    if emit_certificate:
+        cert_json, cert_html = build_compliance_certificate(
+            post_audit, license_tier=lic.tier, license_key_id=lic.key_id or "POLAR"
+        )
+        cj_path = out / "zero_leak_certificate.json"
+        ch_path = out / "zero_leak_certificate.html"
+        cj_path.write_text(json.dumps(cert_json, indent=2) + "\n", encoding="utf-8")
+        ch_path.write_text(cert_html, encoding="utf-8")
+        outputs_written["certificate_json"] = str(cj_path)
+        outputs_written["certificate_html"] = str(ch_path)
+        cert_summary = {
+            "certificate_id": cert_json["certificate_id"],
+            "verdict": cert_json["verdict"],
+            "manifest_sha256": cert_json["manifest_sha256"],
+        }
+
+    return {
+        "brand": "SitePulse by INLUX",
+        "license_tier": lic.tier,
+        "source": str(src),
+        "output": str(out),
+        "files_processed": len(processed),
+        "overall_zero_leak_passed": post_audit["overall_zero_leak_passed"],
+        "remaining_leaks": post_audit["total_findings"],
+        "artifacts": outputs_written,
+        "certificate": cert_summary,
+        "actions": processed,
+    }

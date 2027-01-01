@@ -1,0 +1,92 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sitepulse-scrub"
+version = "0.1.0"
+description = "Zero-dependency AEC/Civil AI privacy scrubber, forensic binary leak gate, CAD/site-photo redactor, deterministic VLM eval harness, and local MCP server by SitePulse by INLUX."
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.10"
+authors = [
+  {name = "SitePulse by INLUX", email = "support@sitepulsefoundry.com"},
+]
+keywords = [
+  "aec",
+  "civil-engineering",
+  "construction-ai",
+  "pii-redaction",
+  "exif-stripper",
+  "cad-redaction",
+  "mcp",
+  "model-context-protocol",
+  "vlm-evaluation",
+  "privacy-compliance",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: Apache Software License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering",
+  "Topic :: Security",
+  "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = []
+
+[project.optional-dependencies]
+cad = [
+  "PyMuPDF>=1.24.0",
+  "Pillow>=10.0.0",
+  "numpy>=1.26.0",
+  "opencv-python-headless>=4.9.0",
+]
+vision = [
+  "Pillow>=10.0.0",
+  "numpy>=1.26.0",
+  "opencv-python-headless>=4.9.0",
+  "rapidocr-onnxruntime>=1.3.0",
+  "ultralytics>=8.1.0",
+]
+yaml = [
+  "PyYAML>=6.0.0",
+]
+all = [
+  "PyMuPDF>=1.24.0",
+  "Pillow>=10.0.0",
+  "numpy>=1.26.0",
+  "opencv-python-headless>=4.9.0",
+  "rapidocr-onnxruntime>=1.3.0",
+  "ultralytics>=8.1.0",
+  "PyYAML>=6.0.0",
+]
+dev = [
+  "pytest>=8.0.0",
+]
+
+[project.urls]
+Homepage = "https://starter.sitepulsefoundry.com/"
+Documentation = "https://starter.sitepulsefoundry.com/llms.txt"
+"MCP Endpoint" = "https://starter.sitepulsefoundry.com/mcp"
+"OpenAPI Spec" = "https://starter.sitepulsefoundry.com/openapi.json"
+"Agent Card" = "https://starter.sitepulsefoundry.com/.well-known/agent.json"
+
+[project.scripts]
+sitepulse-scrub = "sitepulse_scrub.cli:main"
+sitepulse-mcp = "sitepulse_scrub.mcp_server:run_stdio_server"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+sitepulse_scrub = ["data/*.jsonl"]

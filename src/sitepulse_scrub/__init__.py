@@ -1,0 +1,38 @@
+"""SitePulse Guard & Eval (`sitepulse-scrub`) by SitePulse by INLUX.
+
+Zero-dependency AEC/Civil AI privacy scrubber, binary forensic leak gate,
+CAD & site-photo redactor, deterministic VLM evaluation harness, and
+native JSON-RPC 2.0 Model Context Protocol (MCP) stdio server.
+"""
+from __future__ import annotations
+
+__version__ = "0.1.0"
+__brand__ = "SitePulse by INLUX"
+
+from .binary_audit import (
+    audit_file,
+    inspect_jpeg_binary_markers,
+    inspect_mp4_binary,
+    inspect_pdf_binary,
+)
+from .exif_stripper import strip_jpeg_bytes, strip_jpeg_file
+from .licensing import LicenseStatus, verify_license
+from .rules import ScrubPolicy, load_policy
+from .text_scrubber import audit_text_leaks, scrub_text
+
+__all__ = [
+    "__version__",
+    "__brand__",
+    "LicenseStatus",
+    "ScrubPolicy",
+    "audit_file",
+    "audit_text_leaks",
+    "inspect_jpeg_binary_markers",
+    "inspect_mp4_binary",
+    "inspect_pdf_binary",
+    "load_policy",
+    "scrub_text",
+    "strip_jpeg_bytes",
+    "strip_jpeg_file",
+    "verify_license",
+]
