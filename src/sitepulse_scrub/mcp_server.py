@@ -21,6 +21,19 @@ from .geojson_scrubber import scrub_gis_file, scrub_gis_text
 from .ifc_scrubber import audit_ifc_text, scrub_ifc_file, scrub_ifc_text
 from .landxml_scrubber import scrub_landxml_file, scrub_landxml_text
 from .licensing import UPGRADE_URL, verify_license
+from .restore_vault import (
+    restore_dxf_text,
+    restore_file,
+    restore_gis_text,
+    restore_ifc_text,
+    restore_landxml_text,
+    restore_text,
+    scrub_dxf_reversible,
+    scrub_gis_reversible,
+    scrub_ifc_reversible,
+    scrub_landxml_reversible,
+    scrub_text_reversible,
+)
 from .rules import CAD_LAYOUT_PRESETS, ScrubPolicy, load_policy, sample_policy_template
 from .text_scrubber import audit_text_leaks, scrub_text
 
@@ -83,6 +96,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "custom_sites": {"type": "array", "items": {"type": "string"}, "description": "Optional site/bridge/station names to replace with [SITE_01]."},
                 "custom_projects": {"type": "array", "items": {"type": "string"}, "description": "Optional project IDs to replace with [PROJECT_01]."},
                 "audit_only": {"type": "boolean", "default": False, "description": "If true, only report leaks without returning scrubbed text."},
+                "reversible": {"type": "boolean", "default": False, "description": "If true, emit indexed tokens + local-only restore_map for 1-click AI output restoration."},
             },
             "required": ["text"],
             "additionalProperties": False,
@@ -155,26 +169,50 @@ MCP_TOOLS: list[dict[str, Any]] = [
     {
         "name": "scrub_gis_geojson_kml",
         "description": (
-            "Free local Civil GIS GeoJSON (RFC 7946) & OGC KML 2.2 privacy scrubber. Shifts absolute WGS84 / projected "
-            "coordinates across Point, LineString, Polygon, MultiPolygon, bbox & KML <coordinates>/<gx:coord> to a local "
-            "(0,0) frame with 0.0000m distortion, zeros KML LookAt/Camera GPS, strips EPSG CRS headers, and redacts "
+            "Free local Civil GIS GeoJSON (RFC 7946), OGC KML 2.2 & Google Earth KMZ (.kmz) privacy scrubber. Shifts absolute WGS84 / projected "
+            "coordinates across Point, LineString, Polygon, MultiPolygon, bbox & KML/KMZ <coordinates>/<gx:coord> to a local "
+            "(0,0) frame with 0.0000m distortion, zeros KML LookAt/Camera GPS, strips EPSG CRS headers & embedded KMZ JPEG EXIF, and redacts "
             "landowner/client/APN/address/email properties while preserving 100% of engineering attributes."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "src_path": {"type": "string", "description": "Optional local .geojson, .json, or .kml file path to scrub."},
+                "src_path": {"type": "string", "description": "Optional local .geojson, .json, .kml, or .kmz file path to scrub."},
                 "dst_path": {"type": "string", "description": "Optional output file path (defaults to in-place when src_path is given)."},
                 "gis_text": {"type": "string", "description": "Optional raw GeoJSON or KML text snippet when scrubbing inline."},
-                "filename": {"type": "string", "description": "Optional filename hint (e.g., corridor.geojson or utilities.kml)."},
+                "filename": {"type": "string", "description": "Optional filename hint (e.g., corridor.geojson, utilities.kml, or site.kmz)."},
                 "shift_coordinates": {"type": "boolean", "default": True},
                 "scrub_crs": {"type": "boolean", "default": True},
                 "scrub_properties": {"type": "boolean", "default": True},
+                "reversible": {"type": "boolean", "default": False, "description": "If true, emit local-only restore_map containing exact coordinate offset & entity map."},
+                "restore_map_path": {"type": "string", "description": "Optional local path to save sitepulse_restore_map.json when reversible=true."},
                 "custom_entities": {"type": "array", "items": {"type": "string"}},
             },
             "additionalProperties": False,
         },
-        "annotations": {"title": "Scrub Civil GIS GeoJSON & KML Coords/PII", "readOnlyHint": False, "idempotentHint": True, "openWorldHint": False},
+        "annotations": {"title": "Scrub Civil GIS GeoJSON, KML & KMZ Coords/PII", "readOnlyHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "restore_scrubbed_output",
+        "description": (
+            "Local Reversible Vault Un-Scrubber. Restores AI-generated text replies or AI-modified GeoJSON, KML, KMZ, LandXML, "
+            "DXF, or IFC files back to exact original entity names, CRS headers, and national/WGS84 coordinates using a strictly "
+            "local sitepulse_restore_map.json (file path or inline JSON object)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_path": {"type": "string", "description": "Optional local scrubbed/AI-edited file path to restore (.txt/.geojson/.kml/.kmz/.xml/.dxf/.ifc)."},
+                "dst_path": {"type": "string", "description": "Optional output path for restored file."},
+                "scrubbed_text": {"type": "string", "description": "Optional inline scrubbed text/GeoJSON/KML/LandXML/DXF/IFC string to restore."},
+                "format": {"type": "string", "enum": ["auto", "text", "geojson", "kml", "landxml", "dxf", "ifc"], "default": "auto"},
+                "restore_map_path": {"type": "string", "description": "Path to local sitepulse_restore_map.json."},
+                "restore_map": {"type": "object", "additionalProperties": True, "description": "Optional inline restore_map object from a prior reversible scrub call."},
+                "filename": {"type": "string", "description": "Optional filename hint for multi-file bundle restore maps."},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {"title": "Restore AI Output to Real Entities & National Coords", "readOnlyHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "audit_cad_binary_metadata",
@@ -421,6 +459,8 @@ class SitePulseMCPHandler:
                 if args.get("audit_only"):
                     leaks = audit_text_leaks(txt, policy=pol)
                     return self._wrap({"leak_count": len(leaks), "verified_clean": len(leaks) == 0, "leaks": leaks})
+                if args.get("reversible"):
+                    return self._wrap(scrub_text_reversible(txt, policy=pol))
                 return self._wrap(scrub_text(txt, policy=pol))
 
             if name == "scrub_ifc_bim":
@@ -489,7 +529,33 @@ class SitePulseMCPHandler:
                 shift_coords = bool(args.get("shift_coordinates", True))
                 scrub_crs = bool(args.get("scrub_crs", True))
                 scrub_props = bool(args.get("scrub_properties", True))
+                reversible = bool(args.get("reversible", False)) or bool(args.get("restore_map_path"))
                 if args.get("src_path"):
+                    if reversible:
+                        sp = Path(str(args["src_path"]))
+                        dp = Path(str(args["dst_path"])) if args.get("dst_path") else sp
+                        res = scrub_gis_reversible(
+                            sp.read_bytes(),
+                            filename=sp.name,
+                            policy=pol,
+                            shift_coordinates=shift_coords,
+                            scrub_crs=scrub_crs,
+                            scrub_properties=scrub_props,
+                        )
+                        dp.parent.mkdir(parents=True, exist_ok=True)
+                        if res["format"] == "kmz":
+                            dp.write_bytes(res["scrubbed_kmz_bytes"])
+                        else:
+                            dp.write_text(res["scrubbed_gis"], encoding="utf-8")
+                        out_d = {k: v for k, v in res.items() if k not in {"scrubbed_gis", "scrubbed_kmz_bytes"}}
+                        out_d["src_path"] = str(sp)
+                        out_d["dst_path"] = str(dp)
+                        if args.get("restore_map_path"):
+                            rmp = Path(str(args["restore_map_path"]))
+                            rmp.parent.mkdir(parents=True, exist_ok=True)
+                            rmp.write_text(json.dumps(res["restore_map"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                            out_d["restore_map_written"] = str(rmp)
+                        return self._wrap(out_d)
                     return self._wrap(
                         scrub_gis_file(
                             args["src_path"],
@@ -503,6 +569,17 @@ class SitePulseMCPHandler:
                 raw_gis = str(args.get("gis_text") or "")
                 if not raw_gis:
                     return self._wrap({"error": "Provide either src_path or gis_text"}, is_error=True)
+                if reversible:
+                    return self._wrap(
+                        scrub_gis_reversible(
+                            raw_gis,
+                            filename=str(args.get("filename") or ""),
+                            policy=pol,
+                            shift_coordinates=shift_coords,
+                            scrub_crs=scrub_crs,
+                            scrub_properties=scrub_props,
+                        )
+                    )
                 return self._wrap(
                     scrub_gis_text(
                         raw_gis,
@@ -513,6 +590,51 @@ class SitePulseMCPHandler:
                         scrub_properties=scrub_props,
                     )
                 )
+
+            if name == "restore_scrubbed_output":
+                rmap: dict[str, Any] | None = args.get("restore_map") if isinstance(args.get("restore_map"), dict) else None
+                rmap_path = args.get("restore_map_path")
+                if rmap is None and rmap_path:
+                    rmap = json.loads(Path(str(rmap_path)).read_text(encoding="utf-8"))
+                if not isinstance(rmap, dict):
+                    return self._wrap({"error": "Provide either restore_map (object) or restore_map_path (file path)."}, is_error=True)
+                if args.get("src_path"):
+                    if not rmap_path:
+                        import tempfile
+                        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
+                            json.dump(rmap, tf, ensure_ascii=False)
+                            tmp_map = tf.name
+                        try:
+                            return self._wrap(restore_file(args["src_path"], tmp_map, args.get("dst_path")))
+                        finally:
+                            Path(tmp_map).unlink(missing_ok=True)
+                    return self._wrap(restore_file(args["src_path"], str(rmap_path), args.get("dst_path")))
+                stxt = str(args.get("scrubbed_text") or "")
+                if not stxt:
+                    return self._wrap({"error": "Provide either src_path or scrubbed_text."}, is_error=True)
+                fmt = str(args.get("format") or "auto").lower()
+                fname = str(args.get("filename") or rmap.get("source_filename") or "")
+                if fmt == "auto":
+                    fmt = str(rmap.get("format") or "text").lower()
+                    if stxt.lstrip().startswith("{") and '"type"' in stxt[:512]:
+                        fmt = "geojson"
+                    elif "<kml" in stxt[:2048].lower():
+                        fmt = "kml"
+                    elif "<landxml" in stxt[:2048].lower():
+                        fmt = "landxml"
+                    elif "ISO-10303-21;" in stxt[:256]:
+                        fmt = "ifc"
+                    elif stxt.lstrip().startswith("0\nSECTION"):
+                        fmt = "dxf"
+                if fmt in ("geojson", "kml"):
+                    return self._wrap(restore_gis_text(stxt, rmap, filename=fname))
+                if fmt == "landxml":
+                    return self._wrap(restore_landxml_text(stxt, rmap, filename=fname))
+                if fmt == "dxf":
+                    return self._wrap(restore_dxf_text(stxt, rmap, filename=fname))
+                if fmt == "ifc":
+                    return self._wrap(restore_ifc_text(stxt, rmap, filename=fname))
+                return self._wrap(restore_text(stxt, rmap, filename=fname))
 
             if name == "audit_cad_binary_metadata":
                 import base64

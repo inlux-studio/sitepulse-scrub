@@ -15,7 +15,7 @@ from typing import Any
 
 from .cad_binary_audit import inspect_dwg_binary, inspect_rvt_binary
 from .dxf_scrubber import audit_dxf_text
-from .geojson_scrubber import audit_gis_text, is_geojson_text, is_kml_text
+from .geojson_scrubber import audit_gis_text, audit_kmz_bytes, is_geojson_text, is_kml_text, is_kmz_bytes
 from .ifc_scrubber import audit_ifc_text
 from .landxml_scrubber import audit_landxml_text, is_landxml_text
 from .rules import ScrubPolicy
@@ -27,7 +27,7 @@ VIDEO_EXTS = {".mp4", ".mov", ".m4v"}
 IFC_EXTS = {".ifc"}
 DXF_EXTS = {".dxf"}
 LANDXML_EXTS = {".landxml"}
-GIS_EXTS = {".geojson", ".kml"}
+GIS_EXTS = {".geojson", ".kml", ".kmz"}
 DWG_EXTS = {".dwg"}
 RVT_EXTS = {".rvt", ".rfa", ".rte"}
 TEXT_EXTS = {".txt", ".md", ".json", ".jsonl", ".csv", ".tsv", ".yaml", ".yml", ".xml", ".log"}
@@ -225,6 +225,13 @@ def audit_file(path: str | Path, *, policy: ScrubPolicy | None = None) -> dict[s
         lxml_findings = audit_landxml_text(txt, policy=policy)
         result["findings"] = lxml_findings
         result["clean"] = len(lxml_findings) == 0
+        return result
+
+    if ext == ".kmz" or (ext in GIS_EXTS and is_kmz_bytes(raw)):
+        result["asset_type"] = "kmz"
+        kmz_findings = audit_kmz_bytes(raw, policy=policy)
+        result["findings"] = kmz_findings
+        result["clean"] = len(kmz_findings) == 0
         return result
 
     if ext in GIS_EXTS or (ext == ".json" and is_geojson_text(raw.decode("utf-8", errors="ignore"))):

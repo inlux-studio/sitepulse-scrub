@@ -87,6 +87,12 @@ DEFAULT_SENSITIVE_TEXT_RULES: list[tuple[str, str, str]] = [
         r"(?:Street|St\.|Avenue|Ave\.|Boulevard|Blvd\.|Road|Rd\.|Drive|Dr\.|Lane|Ln\.|Parkway|Pkwy\.)\b",
         "[SITE_ADDRESS]",
     ),
+    # Author / plot-stamp attribution (explicit label + colon/hyphen)
+    (
+        "author_role_stamp",
+        r"\b(?:DRAWN|CHECKED|DESIGNED|APPROVED|PREPARED|REVIEWED|SEALED|SIGNED|SUBMITTED|PLOTTED)\s+BY\s*[:\-]\s*[A-Z][A-Za-z0-9.,'\- ]{2,40}",
+        "[REDACTED_AUTHOR]",
+    ),
     # Exact calendar dates (ISO / US / EU / ROC-style numeric dates)
     ("iso_date", r"\b20[12]\d[-/.](?:0[1-9]|1[0-2])[-/.](?:0[1-9]|[12]\d|3[01])\b", "[DATE]"),
     ("us_slash_date", r"\b(?:0[1-9]|1[0-2])/(?:0[1-9]|[12]\d|3[01])/20[12]\d\b", "[DATE]"),
@@ -97,6 +103,7 @@ DEFAULT_CAD_KEYWORDS: list[str] = [
     "approved by", "checked by", "drawn by", "project no", "contract no", "permit no",
     "sheet title", "tel:", "fax:", "e-mail", "email", "confidential", "proprietary",
     "pe seal", "license no", "stamp", "signature", "date issued",
+    "plot date", "plot time", "file name", "drawing file", "plotted by",
 ]
 
 
@@ -118,6 +125,7 @@ class ScrubPolicy:
     custom_regexes: list[dict[str, str]] = field(default_factory=list)
     cad_keywords: list[str] = field(default_factory=lambda: list(DEFAULT_CAD_KEYWORDS))
     cad_redact_seals: bool = True
+    cad_redact_plot_stamps: bool = True
     cad_target_width: int = 3600
     cad_banner_text: str = "[TITLE BLOCK / OWNER / PE SEAL REDACTED - SITEPULSE GUARD]"
 
@@ -187,6 +195,7 @@ class ScrubPolicy:
             "custom_regexes": self.custom_regexes,
             "cad_keywords": self.cad_keywords,
             "cad_redact_seals": self.cad_redact_seals,
+            "cad_redact_plot_stamps": self.cad_redact_plot_stamps,
             "cad_target_width": self.cad_target_width,
             "cad_banner_text": self.cad_banner_text,
         }

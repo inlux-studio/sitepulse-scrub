@@ -1,27 +1,28 @@
-# `sitepulse-scrub` — SitePulse Guard & Eval by INLUX (`v0.5.0` / Platform `v4.0`)
+# `sitepulse-scrub` — SitePulse Guard & Eval by INLUX (`v0.6.0` / Platform `v4.1`)
 
 [![Glama MCP Server](https://glama.ai/mcp/servers/inlux-studio/sitepulse-scrub/badges/card.svg)](https://glama.ai/mcp/servers/inlux-studio/sitepulse-scrub)
 
-> **100% Zero-Upload 7-in-1 In-Browser Engine (Multi-PDF 200/300 DPI Interactive CAD Studio + AutoCAD `.DXF` + Revit `.IFC` + LandXML `.xml` Survey Shifter + Civil GIS `.GeoJSON`/`.KML` Coordinate & Property Anonymizer + Binary `.DWG`/`.RVT` Forensic Auditor + JPEG EXIF) + Zero-Dependency AEC/Civil AI Privacy CLI, 13-Tool Local MCP Server & Deterministic Civil VLM Eval Harness.**
+> **100% Zero-Upload 9-in-1 In-Browser Engine (Multi-PDF 200/300 DPI Interactive CAD Studio with 90° Margin Plot Stamps & Monochrome PE Seals + Mixed Submittal Folder Bundle ZIP + Local Reversible AI Restore Vault + AutoCAD `.DXF` + Revit `.IFC` + LandXML `.xml` + Civil GIS `.GeoJSON`/`.KML`/`.KMZ` + Binary `.DWG`/`.RVT` Audit + JPEG EXIF) + Zero-Dependency AEC/Civil AI Privacy CLI, 14-Tool Local MCP Server & Deterministic Civil VLM Eval Harness.**
 
-Stop leaking GPS coordinates, State Plane / UTM survey origins, project owner titles, protruding red/blue PE seals, AutoCAD `XREF` paths & title-block `ATTRIB` tags, Revit `BasicFileInfo` usernames & Central Model paths, `IFCSITE` DMS coordinates, worker faces, or contract IDs when feeding construction photos, CAD PDFs, `.dxf`/`.dwg` drawings, BIM `.ifc`/`.rvt` models, LandXML terrain surveys, and field RFI logs into ChatGPT, Claude, Gemini, or custom VLMs.
+Stop leaking GPS coordinates, State Plane / UTM survey origins, rotated 90° `DRAWN BY` / plot-date margin stamps, project owner titles, monochrome or red/blue PE seals, AutoCAD `XREF` paths & title-block `ATTRIB` tags, Revit `BasicFileInfo` usernames & Central Model paths, `IFCSITE` DMS coordinates, worker faces, or contract IDs when feeding construction photos, CAD PDFs, `.dxf`/`.dwg` drawings, BIM `.ifc`/`.rvt` models, LandXML terrain surveys, `.geojson`/`.kml`/`.kmz` layers, and field RFI logs into ChatGPT, Claude, Gemini, or custom VLMs — **and restore AI replies or AI-edited geometry back to real project names and national coordinates in 1 click using a never-uploaded local `sitepulse_restore_map.json`.**
 
 ## Try & Inspect on Glama MCP Directory
 
-Browse all 12 tools, inspect schemas, verify security/quality scores, and test SitePulse Guard before installing locally via our verified [Glama MCP Server Listing](https://glama.ai/mcp/servers/inlux-studio/sitepulse-scrub) and [Glama Remote MCP Connector](https://glama.ai/mcp/connectors/com.sitepulsefoundry.starter/sitepulse-guard-eval):
+Browse all 14 local / 12 edge tools, inspect schemas, verify security/quality scores, and test SitePulse Guard before installing locally via our verified [Glama MCP Server Listing](https://glama.ai/mcp/servers/inlux-studio/sitepulse-scrub) and [Glama Remote MCP Connector](https://glama.ai/mcp/connectors/com.sitepulsefoundry.starter/sitepulse-guard-eval):
 
-- Inspect all tool definitions and parameters (`audit_aec_asset`, `scrub_ifc_bim`, `scrub_dxf_cad`, `scrub_landxml_survey`, `audit_cad_binary_metadata`, `strip_image_metadata`, `scrub_aec_text`, `eval_aec_benchmark`, and Pro CAD/photo redaction tools)
+- Inspect all tool definitions and parameters (`restore_scrubbed_output`, `audit_aec_asset`, `scrub_gis_geojson_kml`, `scrub_ifc_bim`, `scrub_dxf_cad`, `scrub_landxml_survey`, `audit_cad_binary_metadata`, `strip_image_metadata`, `scrub_aec_text`, `eval_aec_benchmark`, and Pro CAD/photo redaction tools)
 - Connect instantly to the hosted zero-install Streamable HTTP endpoint (`https://starter.sitepulsefoundry.com/mcp`) or run 100% air-gapped via local stdio (`pip install sitepulse-scrub`)
 
+- **NEW in v0.6.0 / v4.1 — Local Reversible AI Restore Vault (`Un-Scrub / Restore`) + Mixed Submittal Folder Bundle ZIP + Native `.KMZ` + 90° Margin Plot Stamps & Monochrome PE Seals**: [https://starter.sitepulsefoundry.com/#restore-vault](https://starter.sitepulsefoundry.com/#restore-vault) · [https://starter.sitepulsefoundry.com/#bundle-scrubber](https://starter.sitepulsefoundry.com/#bundle-scrubber)
 - **Try in 3 Seconds — Zero-Upload Browser Multi-PDF CAD Redactor & Batch ZIP (0 bytes uploaded)**: [https://starter.sitepulsefoundry.com/#cad-redactor](https://starter.sitepulsefoundry.com/#cad-redactor)
-- **NEW in v0.5.0 / v4.0 — Zero-Upload Civil GIS GeoJSON & KML Coordinate Shifter & Landowner PII Scrubber**: [https://starter.sitepulsefoundry.com/#gis-scrubber](https://starter.sitepulsefoundry.com/#gis-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/gis-geojson-kml-redaction/))
-- **NEW in v0.4.0 / v3.7 — Zero-Upload LandXML Civil Survey & Terrain Coordinate Shifter (0.0m distortion)**: [https://starter.sitepulsefoundry.com/#landxml-scrubber](https://starter.sitepulsefoundry.com/#landxml-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/landxml-survey-redaction/))
-- **NEW in v0.4.0 / v3.7 — Zero-Upload Binary AutoCAD `.DWG` & Revit `.RVT`/`.RFA` Metadata Leak Auditor**: [https://starter.sitepulsefoundry.com/#dwg-rvt-auditor](https://starter.sitepulsefoundry.com/#dwg-rvt-auditor) ([Guide](https://starter.sitepulsefoundry.com/vs/dwg-rvt-metadata-audit/))
+- **Zero-Upload Civil GIS GeoJSON, KML & Compressed `.KMZ` Coordinate Shifter & Landowner PII Scrubber**: [https://starter.sitepulsefoundry.com/#gis-scrubber](https://starter.sitepulsefoundry.com/#gis-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/gis-geojson-kml-redaction/))
+- **Zero-Upload LandXML Civil Survey & Terrain Coordinate Shifter (0.0m distortion)**: [https://starter.sitepulsefoundry.com/#landxml-scrubber](https://starter.sitepulsefoundry.com/#landxml-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/landxml-survey-redaction/))
+- **Zero-Upload Binary AutoCAD `.DWG` & Revit `.RVT`/`.RFA` Metadata Leak Auditor**: [https://starter.sitepulsefoundry.com/#dwg-rvt-auditor](https://starter.sitepulsefoundry.com/#dwg-rvt-auditor) ([Guide](https://starter.sitepulsefoundry.com/vs/dwg-rvt-metadata-audit/))
 - **Zero-Upload AutoCAD `.DXF` Redactor & XREF Path Scrubber (100% vector geometry intact)**: [https://starter.sitepulsefoundry.com/#dxf-scrubber](https://starter.sitepulsefoundry.com/#dxf-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/dxf-cad-redaction/))
 - **Zero-Upload Revit / ArchiCAD / Tekla `.IFC` BIM Scrubber (3D geometry 100% intact)**: [https://starter.sitepulsefoundry.com/#ifc-scrubber](https://starter.sitepulsefoundry.com/#ifc-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/bim-ifc-redaction/))
 - **Compliance Playbooks**: [CMMC & DOT Air-Gapped Redaction](https://starter.sitepulsefoundry.com/vs/cmmc-dot-cad-redaction/) · [EU AI Act & GDPR AEC Gate](https://starter.sitepulsefoundry.com/vs/eu-ai-act-aec-compliance/)
-- **Remote Streamable HTTP MCP Endpoint (Official Global MCP Registry ACTIVE · 10 Tools)**: `https://starter.sitepulsefoundry.com/mcp`
-- **Local Air-Gapped Stdio MCP Server (12 Tools incl. `scrub_landxml_survey`, `audit_cad_binary_metadata`, `scrub_dxf_cad`, `scrub_ifc_bim`)**: `python -m sitepulse_scrub mcp`
+- **Remote Streamable HTTP MCP Endpoint (Official Global MCP Registry ACTIVE · 12 Tools)**: `https://starter.sitepulsefoundry.com/mcp`
+- **Local Air-Gapped Stdio MCP Server (14 Tools incl. `restore_scrubbed_output`, `scrub_gis_geojson_kml`, `scrub_landxml_survey`, `audit_cad_binary_metadata`, `scrub_dxf_cad`, `scrub_ifc_bim`)**: `python -m sitepulse_scrub mcp`
 - **LLM / Agent Discovery**: [`/llms.txt`](https://starter.sitepulsefoundry.com/llms.txt) · [`/.well-known/ai-catalog.json`](https://starter.sitepulsefoundry.com/.well-known/ai-catalog.json) · [`/mcp/server-card.json`](https://starter.sitepulsefoundry.com/mcp/server-card.json) · [`/.well-known/agent-card.json`](https://starter.sitepulsefoundry.com/.well-known/agent-card.json) · [`/openapi.json`](https://starter.sitepulsefoundry.com/openapi.json)
 
 ---
@@ -31,7 +32,7 @@ Browse all 12 tools, inspect schemas, verify security/quality scores, and test S
 ```bash
 pip install sitepulse-scrub
 # Or direct zero-dependency wheel mirror:
-# pip install https://starter.sitepulsefoundry.com/releases/sitepulse_scrub-0.5.0-py3-none-any.whl
+# pip install https://starter.sitepulsefoundry.com/releases/sitepulse_scrub-0.6.0-py3-none-any.whl
 
 sitepulse-scrub --version
 python -m sitepulse_scrub eval --demo
@@ -101,21 +102,25 @@ sitepulse-scrub scrub-dxf Pier7_Plan_raw.dxf -o Pier7_Plan_clean.dxf
 # 6. [NEW v0.4.0] Zero-dependency LandXML civil survey scrubber (shifts Northing/Easting to local 0,0 with 0.0m distortion)
 sitepulse-scrub scrub-landxml Highway_Survey_raw.xml -o Highway_Survey_clean.xml
 
-# 7. [NEW v0.4.0] Forensic binary metadata leak audit for proprietary AutoCAD .DWG & Revit .RVT/.RFA
+# 7. [NEW v0.6.0] Reversible Civil GIS (.geojson/.kml/.kmz) scrub + 1-click Local AI Restore Vault
+sitepulse-scrub scrub-gis utility_corridor.kmz -o utility_clean.kmz --restore-map ./local_vault/restore_map.json
+sitepulse-scrub restore claude_reply_or_edited.kmz -m ./local_vault/restore_map.json -o utility_restored.kmz
+
+# 8. Forensic binary metadata leak audit for proprietary AutoCAD .DWG & Revit .RVT/.RFA
 sitepulse-scrub audit-cad-binary Bridge_Model.rvt
 
-# 8. Run the deterministic 12-task Civil & Physical AI VLM Evaluation Harness
+# 9. Run the deterministic 12-task Civil & Physical AI VLM Evaluation Harness
 sitepulse-scrub eval --demo
 sitepulse-scrub eval --predictions my_vlm_outputs.jsonl --out scorecard.json
 
-# 6. [Pro $29/mo] Deep-redact CAD PDF (title blocks + HSV PE seals + 0-text raster PDF rebuild)
+# 10. [Pro $29/mo] Deep-redact CAD PDF (title blocks + 90-deg plot stamps + color/monochrome PE seals + 0-text raster PDF rebuild)
 sitepulse-scrub redact-cad drawing_rev1.pdf -o drawing_redacted.pdf --preset iso-19650
 
-# 7. [Pro $29/mo] Visually redact site photo (faces, signboards, whiteboards + 0 EXIF)
+# 11. [Pro $29/mo] Visually redact site photo (faces, signboards, whiteboards + 0 EXIF)
 sitepulse-scrub redact-photo site_raw.jpg -o site_redacted.jpg
 
-# 8. [Pro/Team] Batch directory scrub (PDF + JPEG + IFC + text) + SARIF 2.1.0 + Zero-Leak Compliance Certificate
-sitepulse-scrub batch-scrub ./raw_project -o ./clean_project --redact-cad --redact-photos
+# 12. [Pro/Team] Batch mixed directory scrub (PDF + JPEG + DXF + IFC + LandXML + GeoJSON/KML/KMZ + text) + Restore Map + SARIF 2.1.0 + Cert
+sitepulse-scrub batch-scrub ./raw_project -o ./clean_project --redact-cad --redact-photos --restore-map-out ./local_vault/bundle_restore_map.json
 ```
 
 ---

@@ -201,7 +201,7 @@ def test_eval_demo_and_mcp_stdio_subprocess() -> None:
     from sitepulse_scrub import __version__ as pkg_ver
     assert resps[0]["result"]["serverInfo"]["name"] == "sitepulse-guard-eval-mcp"
     assert resps[0]["result"]["serverInfo"]["version"] == pkg_ver
-    assert len(resps[1]["result"]["tools"]) == 13
+    assert len(resps[1]["result"]["tools"]) == 14
     assert resps[2]["result"]["structuredContent"]["verified_clean"] is True
     assert resps[3]["result"]["structuredContent"]["oracle_reference_score"] == 1.0
     # Unlicensed Pro call must return PRO_LICENSE_REQUIRED
@@ -571,6 +571,157 @@ def test_gis_geojson_and_kml_scrubber_and_audit() -> None:
         assert audit_file(p_clean, policy=pol)["clean"] is True
 
 
+def test_kmz_native_and_reversible_restore_vault_all_formats() -> None:
+    import io
+    import zipfile
+    from sitepulse_scrub.geojson_scrubber import audit_kmz_bytes, scrub_kmz_bytes
+    from sitepulse_scrub.restore_vault import (
+        restore_dxf_text,
+        restore_file,
+        restore_gis_text,
+        restore_ifc_text,
+        restore_kmz_bytes,
+        restore_landxml_text,
+        restore_text,
+        scrub_dxf_reversible,
+        scrub_gis_reversible,
+        scrub_ifc_reversible,
+        scrub_landxml_reversible,
+        scrub_text_reversible,
+    )
+
+    pol = ScrubPolicy(custom_entities=["Apex Civil LLC", "Metro Water Authority"], custom_sites=["Pier 7 West Overpass"])
+
+    # 1. Text/RFI reversible round-trip (simulating Claude rewriting & summarizing the scrubbed RFI!)
+    raw_rfi = (
+        "RFI CONTRACT-2027-088 at Pier 7 West Overpass (450 Harbor Road). "
+        "Apex Civil LLC PE jane.doe@apexcivil.com (+1 415-555-0199) reported crack at GPS 37.774929, -122.419416 "
+        "for Metro Water Authority."
+    )
+    r_txt = scrub_text_reversible(raw_rfi, policy=pol)
+    assert r_txt["verified_clean"] is True
+    assert "Apex Civil" not in r_txt["scrubbed_text"] and "jane.doe" not in r_txt["scrubbed_text"]
+    assert r_txt["restore_map"]["local_only_do_not_upload"] is True
+    # Simulate Claude AI reply referencing tokens in a different order
+    ai_reply = f"Recommendation for {r_txt['scrubbed_text']}\nAction: Notify [ORG_01] and [EMAIL_01] at [SITE_01]."
+    rest_txt = restore_text(ai_reply, r_txt["restore_map"])
+    assert rest_txt["complete_restore"] is True
+    assert "Apex Civil LLC" in rest_txt["restored_text"]
+    assert "jane.doe@apexcivil.com" in rest_txt["restored_text"]
+    assert "Pier 7 West Overpass" in rest_txt["restored_text"]
+    assert "37.774929, -122.419416" in rest_txt["restored_text"]
+
+    # 2. GeoJSON reversible round-trip (even after AI edits properties & appends a new shifted vertex!)
+    raw_gj = json.dumps({
+        "type": "FeatureCollection",
+        "crs": {"type": "name", "properties": {"name": "urn:ogc:def:crs:OGC:1.3:CRS84"}},
+        "bbox": [-122.4215, 37.7710, -122.4162, 37.7758],
+        "features": [{
+            "type": "Feature",
+            "properties": {"diameter_mm": 600, "parcel_owner": "Harbor Industrial Holdings LLC", "apn": "042-118-09", "contact_email": "ops@apexcivil.com"},
+            "geometry": {"type": "LineString", "coordinates": [[-122.4215, 37.7710, 14.2], [-122.4162, 37.7758, 11.4]]},
+        }],
+    })
+    r_gj = scrub_gis_reversible(raw_gj, filename="water.geojson", policy=pol)
+    assert "Harbor Industrial" not in r_gj["scrubbed_gis"] and "-122.4215" not in r_gj["scrubbed_gis"]
+    # Simulate AI adding a midpoint vertex in local (0,0) frame & updating pipe diameter to 750mm
+    ai_gj = json.loads(r_gj["scrubbed_gis"])
+    ai_gj["features"][0]["properties"]["diameter_mm"] = 750
+    ai_gj["features"][0]["geometry"]["coordinates"].insert(1, [0.00265, 0.0024, 12.8])
+    rest_gj = restore_gis_text(json.dumps(ai_gj), r_gj["restore_map"], filename="water.geojson")
+    out_gj = json.loads(rest_gj["restored_gis"])
+    assert out_gj["crs"]["properties"]["name"] == "urn:ogc:def:crs:OGC:1.3:CRS84"
+    assert out_gj["features"][0]["properties"]["parcel_owner"] == "Harbor Industrial Holdings LLC"
+    assert out_gj["features"][0]["properties"]["diameter_mm"] == 750
+    coords = out_gj["features"][0]["geometry"]["coordinates"]
+    assert len(coords) == 3
+    assert abs(coords[0][0] - (-122.4215)) < 1e-6 and abs(coords[0][1] - 37.7710) < 1e-6
+    assert abs(coords[1][0] - (-122.41885)) < 1e-6 and abs(coords[1][1] - 37.7734) < 1e-6
+    assert abs(coords[2][0] - (-122.4162)) < 1e-6 and abs(coords[2][1] - 37.7758) < 1e-6
+
+    # 3. Native Google Earth .KMZ (ZIP with doc.kml + embedded EXIF JPEG photo!) scrub + restore
+    kml_doc = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:atom="http://www.w3.org/2005/Atom">'
+        '<Document><name>Pier 7 West Overpass Utility KMZ</name>'
+        '<atom:author><atom:name>Jane Surveyor</atom:name></atom:author>'
+        '<LookAt><longitude>-122.419416</longitude><latitude>37.774929</latitude><range>400</range></LookAt>'
+        '<Placemark><name>Valve V-01</name><ExtendedData><Data name="parcel_owner"><value>Pacific Maritime Trust</value></Data><Data name="diameter_mm"><value>900</value></Data></ExtendedData>'
+        '<LineString><coordinates>-122.421000,37.772000,15.4 -122.418500,37.774200,13.9</coordinates></LineString></Placemark>'
+        '</Document></kml>'
+    )
+    kmz_buf = io.BytesIO()
+    with zipfile.ZipFile(kmz_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("doc.kml", kml_doc.encode("utf-8"))
+        zf.writestr("files/site_photo.jpg", _make_minimal_jpeg(with_exif=True))
+    raw_kmz = kmz_buf.getvalue()
+    pre_kmz_findings = audit_kmz_bytes(raw_kmz, policy=pol)
+    assert any(f["rule"] == "kmz_embedded_jpeg_exif" for f in pre_kmz_findings)
+    assert any(f["rule"] == "kml_absolute_coordinates" for f in pre_kmz_findings)
+
+    # Non-reversible scrub_kmz_bytes
+    std_kmz = scrub_kmz_bytes(raw_kmz, policy=pol)
+    assert std_kmz["verified_clean"] is True
+    assert std_kmz["embedded_jpegs_stripped"] == 1
+
+    # Reversible KMZ scrub + lossless restore
+    rev_kmz = scrub_gis_reversible(raw_kmz, filename="corridor.kmz", policy=pol)
+    assert audit_kmz_bytes(rev_kmz["scrubbed_kmz_bytes"], policy=pol) == []
+    rest_kmz = restore_kmz_bytes(rev_kmz["scrubbed_kmz_bytes"], rev_kmz["restore_map"], filename="corridor.kmz")
+    with zipfile.ZipFile(io.BytesIO(rest_kmz["restored_kmz_bytes"]), "r") as zf:
+        rkml = zf.read("doc.kml").decode("utf-8")
+        assert "-122.421000,37.772000,15.4" in rkml and "-122.418500,37.774200,13.9" in rkml
+        assert "Pacific Maritime Trust" in rkml and "Jane Surveyor" in rkml
+        assert "<longitude>-122.419416</longitude>" in rkml
+
+    # 4. LandXML reversible round-trip (exact N/E & CRS restore)
+    raw_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">'
+        '<CoordinateSystem epsgCode="2227" name="NAD83 / CA Zone 3"/>'
+        '<Project name="MetroBridge Pier 7"/>'
+        '<Application name="Civil 3D"><Author createdBy="Jane Doe" company="Apex Civil LLC"/></Application>'
+        '<CgPoints><CgPoint name="P1">4181200.5000 551100.2500 18.4500</CgPoint><CgPoint name="P2">4181320.5000 551145.2500 19.9500</CgPoint></CgPoints>'
+        '</LandXML>'
+    )
+    r_xml = scrub_landxml_reversible(raw_xml, filename="corridor.xml", policy=pol)
+    assert "4181200" not in r_xml["scrubbed_landxml"] and "2227" not in r_xml["scrubbed_landxml"]
+    rest_xml = restore_landxml_text(r_xml["scrubbed_landxml"], r_xml["restore_map"])
+    assert "4181200.5000 551100.2500 18.4500" in rest_xml["restored_landxml"]
+    assert "4181320.5000 551145.2500 19.9500" in rest_xml["restored_landxml"]
+    assert 'epsgCode="2227"' in rest_xml["restored_landxml"]
+    assert "Jane Doe" in rest_xml["restored_landxml"] and "Apex Civil LLC" in rest_xml["restored_landxml"]
+
+    # 5. DXF & IFC reversible round-trip
+    raw_dxf = "0\nSECTION\n2\nHEADER\n9\n$PROJECTNAME\n1\nMetroBridge_Pier7\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nATTRIB\n8\nTB\n2\nCLIENT\n1\nApex Civil LLC\n0\nENDSEC\n0\nEOF\n"
+    r_dxf = scrub_dxf_reversible(raw_dxf, policy=pol)
+    assert "MetroBridge_Pier7" not in r_dxf["scrubbed_dxf"]
+    rest_dxf = restore_dxf_text(r_dxf["scrubbed_dxf"], r_dxf["restore_map"])
+    assert "MetroBridge_Pier7" in rest_dxf["restored_dxf"] and "Apex Civil LLC" in rest_dxf["restored_dxf"]
+
+    raw_ifc = (
+        "ISO-10303-21;\nHEADER;\nFILE_NAME('C:\\\\Users\\\\jsmith\\\\Pier7.ifc','2027-01-01',('Jane Doe'),('Apex Civil LLC'),'E','R','N');\nENDSEC;\n"
+        "DATA;\n#1=IFCSITE('GUID1',$,'Pier 7',$,$,$,$,$,.ELEMENT.,(37,46,29,744400),(-122,25,9,897600),18.45,$,$);\n"
+        "#2=IFCMAPCONVERSION(#9,#14,551100.25,4181200.50,18.45,1.0,0.0,1.0);\nENDSEC;\nEND-ISO-10303-21;\n"
+    )
+    r_ifc = scrub_ifc_reversible(raw_ifc, policy=pol)
+    assert "jsmith" not in r_ifc["scrubbed_ifc"] and "(37,46,29,744400)" not in r_ifc["scrubbed_ifc"]
+    rest_ifc = restore_ifc_text(r_ifc["scrubbed_ifc"], r_ifc["restore_map"])
+    assert "(37,46,29,744400)" in rest_ifc["restored_ifc"] and "551100.25,4181200.50,18.45" in rest_ifc["restored_ifc"]
+    assert "Jane Doe" in rest_ifc["restored_ifc"] and "Apex Civil LLC" in rest_ifc["restored_ifc"]
+
+    # 6. End-to-end file CLI-equivalent restore_file() check on KMZ
+    with tempfile.TemporaryDirectory() as td:
+        p_kmz = Path(td) / "clean.kmz"
+        p_map = Path(td) / "sitepulse_restore_map.json"
+        p_out = Path(td) / "restored.kmz"
+        p_kmz.write_bytes(rev_kmz["scrubbed_kmz_bytes"])
+        p_map.write_text(json.dumps(rev_kmz["restore_map"]), encoding="utf-8")
+        res_f = restore_file(p_kmz, p_map, p_out)
+        assert res_f["format"] == "kmz" and res_f["coordinates_restored"] == 2
+        assert p_out.is_file()
+
+
 def test_package_zero_leak_18_rules() -> None:
     hits = []
     for p in PKG_ROOT.rglob("*"):
@@ -600,6 +751,7 @@ if __name__ == "__main__":
         test_dwg_and_rvt_binary_forensic_metadata_audit,
         test_v39_real_world_hardening_regressions,
         test_gis_geojson_and_kml_scrubber_and_audit,
+        test_kmz_native_and_reversible_restore_vault_all_formats,
         test_package_zero_leak_18_rules,
     ]
     for fn in tests:

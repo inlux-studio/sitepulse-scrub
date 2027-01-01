@@ -17,6 +17,15 @@ from .ifc_scrubber import scrub_ifc_file, scrub_ifc_text
 from .landxml_scrubber import scrub_landxml_file
 from .licensing import verify_license
 from .mcp_server import run_stdio_server
+from .restore_vault import (
+    restore_file,
+    restore_text,
+    scrub_dxf_reversible,
+    scrub_gis_reversible,
+    scrub_ifc_reversible,
+    scrub_landxml_reversible,
+    scrub_text_reversible,
+)
 from .rules import CAD_LAYOUT_PRESETS, load_policy, sample_policy_template
 from .text_scrubber import scrub_text, scrub_text_file
 
@@ -60,6 +69,7 @@ def main(argv: list[str] | None = None) -> int:
     p_txt.add_argument("--policy", type=Path, default=None)
     p_txt.add_argument("--entity", action="append", default=[], help="Custom company/agency name to redact (repeatable).")
     p_txt.add_argument("--site", action="append", default=[], help="Custom site/landmark name to redact (repeatable).")
+    p_txt.add_argument("--restore-map", type=Path, default=None, help="Emit local-only sitepulse_restore_map.json for 1-click AI output restore.")
 
     # scrub-ifc
     p_ifc = sub.add_parser("scrub-ifc", help="Deterministically scrub ISO-10303-21 IFC/Revit BIM paths, PII & GPS (0 geometry loss).")
@@ -68,6 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     p_ifc.add_argument("--policy", type=Path, default=None)
     p_ifc.add_argument("--keep-gps", action="store_true", help="Keep IFCSITE DMS GPS coordinates.")
     p_ifc.add_argument("--keep-project", action="store_true", help="Keep IFCPROJECT/IFCBUILDING titles.")
+    p_ifc.add_argument("--restore-map", type=Path, default=None, help="Emit local-only restore map JSON for lossless round-trip restore.")
 
     # scrub-dxf
     p_dxf = sub.add_parser("scrub-dxf", help="Deterministically scrub AutoCAD ASCII .DXF header vars, XREF paths, title-block ATTRIBs & text PII (0 geometry loss).")
@@ -75,6 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     p_dxf.add_argument("-o", "--out", type=Path, default=None)
     p_dxf.add_argument("--policy", type=Path, default=None)
     p_dxf.add_argument("--keep-attribs", action="store_true", help="Keep title-block ATTRIB tag values.")
+    p_dxf.add_argument("--restore-map", type=Path, default=None, help="Emit local-only restore map JSON for lossless round-trip restore.")
 
     # scrub-landxml
     p_lxml = sub.add_parser("scrub-landxml", help="Deterministically scrub LandXML civil survey/terrain CRS, Author/Project PII & shift coordinates to local (0,0) frame (0.0m distortion).")
@@ -83,15 +95,23 @@ def main(argv: list[str] | None = None) -> int:
     p_lxml.add_argument("--policy", type=Path, default=None)
     p_lxml.add_argument("--keep-coords", action="store_true", help="Do not shift absolute survey Northing/Easting coordinates.")
     p_lxml.add_argument("--keep-crs", action="store_true", help="Keep geodetic CoordinateSystem attributes.")
+    p_lxml.add_argument("--restore-map", type=Path, default=None, help="Emit local-only restore map JSON for lossless coordinate + entity restore.")
 
     # scrub-gis
-    p_gis = sub.add_parser("scrub-gis", help="Deterministically anonymize Civil GIS GeoJSON (.geojson/.json) or OGC KML (.kml) coordinates to local (0,0), strip CRS/LookAt & redact owner/PII properties.")
+    p_gis = sub.add_parser("scrub-gis", help="Deterministically anonymize Civil GIS GeoJSON (.geojson/.json), OGC KML (.kml), or Google Earth KMZ (.kmz) coordinates to local (0,0), strip CRS/LookAt & redact owner/PII properties.")
     p_gis.add_argument("src", type=Path)
     p_gis.add_argument("-o", "--out", type=Path, default=None)
     p_gis.add_argument("--policy", type=Path, default=None)
     p_gis.add_argument("--keep-coords", action="store_true", help="Do not shift WGS84 / projected coordinates.")
     p_gis.add_argument("--keep-crs", action="store_true", help="Keep geodetic CRS / KML LookAt tags.")
     p_gis.add_argument("--keep-properties", action="store_true", help="Keep feature properties / ExtendedData unredacted.")
+    p_gis.add_argument("--restore-map", type=Path, default=None, help="Emit local-only restore map JSON for lossless coordinate + property restore.")
+
+    # restore (Local Reversible Vault Un-Scrub)
+    p_res = sub.add_parser("restore", help="Losslessly restore AI-modified text, GeoJSON, KML, KMZ, LandXML, DXF, or IFC back to real entity names & national coordinates using local sitepulse_restore_map.json.")
+    p_res.add_argument("src", nargs="?", type=Path, default=None, help="Scrubbed or AI-edited file to restore (or omit to read text from stdin).")
+    p_res.add_argument("--map", required=True, type=Path, dest="restore_map", help="Path to local sitepulse_restore_map.json.")
+    p_res.add_argument("-o", "--out", type=Path, default=None, help="Output path for restored file.")
 
     # audit-cad-binary
     p_cbin = sub.add_parser("audit-cad-binary", help="Forensically inspect binary AutoCAD .DWG or Revit .RVT/.RFA files for usernames, central model paths, XREF paths & PII (0 upload).")
@@ -122,6 +142,7 @@ def main(argv: list[str] | None = None) -> int:
     p_bat.add_argument("--policy", type=Path, default=None)
     p_bat.add_argument("--redact-cad", action="store_true")
     p_bat.add_argument("--redact-photos", action="store_true")
+    p_bat.add_argument("--restore-map-out", type=Path, default=None, help="Optional path OUTSIDE out-dir to save local-only bundle restore map JSON.")
     p_bat.add_argument("--license-key", default=None)
 
     # eval
@@ -182,6 +203,23 @@ def main(argv: list[str] | None = None) -> int:
                 pol.custom_entities.extend(args.entity)
             if args.site:
                 pol.custom_sites.extend(args.site)
+            if args.restore_map:
+                raw_txt = sys.stdin.read() if args.src is None else args.src.read_text(encoding="utf-8", errors="replace")
+                res = scrub_text_reversible(raw_txt, policy=pol, filename=args.src.name if args.src else "stdin.txt")
+                args.restore_map.parent.mkdir(parents=True, exist_ok=True)
+                args.restore_map.write_text(json.dumps(res["restore_map"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                if args.src is not None:
+                    dst = args.out or args.src
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    dst.write_text(res["scrubbed_text"], encoding="utf-8")
+                    out_meta = {k: v for k, v in res.items() if k not in {"scrubbed_text", "restore_map"}}
+                    out_meta.update({"source": str(args.src), "output": str(dst), "restore_map_written": str(args.restore_map)})
+                    _dump(out_meta)
+                else:
+                    out_meta = {k: v for k, v in res.items() if k != "restore_map"}
+                    out_meta["restore_map_written"] = str(args.restore_map)
+                    _dump(out_meta)
+                return 0 if res["verified_clean"] else 2
             if args.src is None:
                 res = scrub_text(sys.stdin.read(), policy=pol)
                 _dump(res)
@@ -192,6 +230,18 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "scrub-ifc":
             pol = load_policy(args.policy)
+            if args.restore_map:
+                raw_t = args.src.read_text(encoding="utf-8", errors="replace")
+                res = scrub_ifc_reversible(raw_t, filename=args.src.name, policy=pol, scrub_gps=not args.keep_gps, scrub_project=not args.keep_project)
+                dst = args.out or args.src
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(res["scrubbed_ifc"], encoding="utf-8")
+                args.restore_map.parent.mkdir(parents=True, exist_ok=True)
+                args.restore_map.write_text(json.dumps(res["restore_map"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                out_meta = {k: v for k, v in res.items() if k not in {"scrubbed_ifc", "restore_map"}}
+                out_meta.update({"src": str(args.src), "dst": str(dst), "restore_map_written": str(args.restore_map)})
+                _dump(out_meta)
+                return 0 if res["verified_clean"] else 2
             res = scrub_ifc_file(
                 args.src,
                 args.out,
@@ -204,6 +254,18 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "scrub-dxf":
             pol = load_policy(args.policy)
+            if args.restore_map:
+                raw_t = args.src.read_text(encoding="utf-8", errors="replace")
+                res = scrub_dxf_reversible(raw_t, filename=args.src.name, policy=pol, scrub_titleblock_attribs=not args.keep_attribs)
+                dst = args.out or args.src
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(res["scrubbed_dxf"], encoding="utf-8")
+                args.restore_map.parent.mkdir(parents=True, exist_ok=True)
+                args.restore_map.write_text(json.dumps(res["restore_map"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                out_meta = {k: v for k, v in res.items() if k not in {"scrubbed_dxf", "restore_map"}}
+                out_meta.update({"src": str(args.src), "dst": str(dst), "restore_map_written": str(args.restore_map)})
+                _dump(out_meta)
+                return 0 if res["verified_clean"] else 2
             res = scrub_dxf_file(
                 args.src,
                 args.out,
@@ -215,6 +277,18 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "scrub-landxml":
             pol = load_policy(args.policy)
+            if args.restore_map:
+                raw_t = args.src.read_text(encoding="utf-8", errors="replace")
+                res = scrub_landxml_reversible(raw_t, filename=args.src.name, policy=pol, shift_coordinates=not args.keep_coords, scrub_crs=not args.keep_crs)
+                dst = args.out or args.src
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(res["scrubbed_landxml"], encoding="utf-8")
+                args.restore_map.parent.mkdir(parents=True, exist_ok=True)
+                args.restore_map.write_text(json.dumps(res["restore_map"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                out_meta = {k: v for k, v in res.items() if k not in {"scrubbed_landxml", "restore_map"}}
+                out_meta.update({"src": str(args.src), "dst": str(dst), "restore_map_written": str(args.restore_map)})
+                _dump(out_meta)
+                return 0 if res["verified_clean"] else 2
             res = scrub_landxml_file(
                 args.src,
                 args.out,
@@ -227,6 +301,28 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "scrub-gis":
             pol = load_policy(args.policy)
+            if args.restore_map:
+                raw_b = args.src.read_bytes()
+                res = scrub_gis_reversible(
+                    raw_b,
+                    filename=args.src.name,
+                    policy=pol,
+                    shift_coordinates=not args.keep_coords,
+                    scrub_crs=not args.keep_crs,
+                    scrub_properties=not args.keep_properties,
+                )
+                dst = args.out or args.src
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                if res["format"] == "kmz":
+                    dst.write_bytes(res["scrubbed_kmz_bytes"])
+                else:
+                    dst.write_text(res["scrubbed_gis"], encoding="utf-8")
+                args.restore_map.parent.mkdir(parents=True, exist_ok=True)
+                args.restore_map.write_text(json.dumps(res["restore_map"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                out_meta = {k: v for k, v in res.items() if k not in {"scrubbed_gis", "scrubbed_kmz_bytes", "restore_map"}}
+                out_meta.update({"src_path": str(args.src), "dst_path": str(dst), "restore_map_written": str(args.restore_map)})
+                _dump(out_meta)
+                return 0 if res["verified_clean"] else 2
             res = scrub_gis_file(
                 args.src,
                 args.out,
@@ -237,6 +333,16 @@ def main(argv: list[str] | None = None) -> int:
             )
             _dump(res)
             return 0 if res["verified_clean"] else 2
+
+        if args.cmd == "restore":
+            if args.src is None:
+                rmap = json.loads(args.restore_map.read_text(encoding="utf-8"))
+                res = restore_text(sys.stdin.read(), rmap)
+                _dump(res, args.out)
+                return 0
+            res = restore_file(args.src, args.restore_map, args.out)
+            _dump(res)
+            return 0
 
         if args.cmd == "audit-cad-binary":
             pol = load_policy(args.policy)
@@ -268,6 +374,7 @@ def main(argv: list[str] | None = None) -> int:
                 license_key=args.license_key,
                 redact_cad=args.redact_cad,
                 redact_photos=args.redact_photos,
+                restore_map_out=args.restore_map_out,
             )
             _dump(res)
             return 0 if res["overall_zero_leak_passed"] else 2

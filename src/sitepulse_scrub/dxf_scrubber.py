@@ -120,6 +120,12 @@ _SAFE_DXF_TOKENS = {
 _MTEXT_CTRL_RE = re.compile(
     r"\\(?:[fFAcCHTWQpS][^;]*;|[LlOoKk~]|P)|[{}]"
 )
+_INDEXED_SAFE_TOKEN_RE = re.compile(r"^\[[A-Z][A-Z0-9_]{1,24}_\d{2,4}\]$")
+
+
+def _is_safe_dxf_token(v: str) -> bool:
+    s = v.strip()
+    return s in _SAFE_DXF_TOKENS or s.startswith("[REDACTED") or bool(_INDEXED_SAFE_TOKEN_RE.match(s))
 
 
 def _is_sensitive_attrib_tag(tag: str) -> bool:
@@ -274,7 +280,7 @@ def audit_dxf_text(raw_text: str, *, policy: ScrubPolicy | None = None) -> list[
                     if c == "9":
                         cur_var = v.upper()
                     elif cur_var in _SENSITIVE_HEADER_VARS and c in {"1", "2", "3"}:
-                        if v and v not in _SAFE_DXF_TOKENS:
+                        if v and not _is_safe_dxf_token(v):
                             findings.append({
                                 "rule": "dxf_header_metadata",
                                 "line": idx * 2 + 2,
@@ -311,7 +317,7 @@ def audit_dxf_text(raw_text: str, *, policy: ScrubPolicy | None = None) -> list[
                         val_entries.append((idx, v))
                 if _is_sensitive_attrib_tag(tag_name):
                     for idx, v in val_entries:
-                        if v and v not in _SAFE_DXF_TOKENS and not v.startswith("[REDACTED"):
+                        if v and not _is_safe_dxf_token(v):
                             findings.append({
                                 "rule": "dxf_titleblock_attrib",
                                 "line": idx * 2 + 2,

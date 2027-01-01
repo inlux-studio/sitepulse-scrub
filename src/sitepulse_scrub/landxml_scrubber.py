@@ -120,6 +120,12 @@ _SAFE_TOKENS = {
 }
 
 _ABS_COORD_THRESHOLD = 50000.0
+_INDEXED_SAFE_RE = re.compile(r"^\[[A-Z][A-Z0-9_]{1,24}_\d{2,4}\]$")
+
+
+def _is_safe_landxml_val(v: str) -> bool:
+    s = str(v or "").strip()
+    return s in _SAFE_TOKENS or bool(_INDEXED_SAFE_RE.match(s))
 
 
 def _local_name(tag: str) -> str:
@@ -249,7 +255,7 @@ def audit_landxml_text(raw_text: str, *, policy: ScrubPolicy | None = None) -> l
         if ln == "author":
             for k in _AUTHOR_SENSITIVE_ATTRS:
                 v = (el.attrib.get(k) or "").strip()
-                if v and v not in _SAFE_TOKENS:
+                if v and not _is_safe_landxml_val(v):
                     findings.append({
                         "rule": "landxml_author_pii",
                         "severity": "error",
@@ -259,7 +265,7 @@ def audit_landxml_text(raw_text: str, *, policy: ScrubPolicy | None = None) -> l
         if ln == "project":
             for k in _PROJECT_SENSITIVE_ATTRS:
                 v = (el.attrib.get(k) or "").strip()
-                if v and v not in _SAFE_TOKENS:
+                if v and not _is_safe_landxml_val(v):
                     findings.append({
                         "rule": "landxml_project_metadata",
                         "severity": "error",

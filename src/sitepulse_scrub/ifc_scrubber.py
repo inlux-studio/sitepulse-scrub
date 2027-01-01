@@ -65,8 +65,11 @@ _SAFE_REDACTED_TOKENS = {
 }
 
 
+_INDEXED_SAFE_LIT_RE = re.compile(r"^'\[[A-Z][A-Z0-9_]{1,24}_\d{2,4}\]'$")
+
+
 def _is_already_redacted_literal(lit: str) -> bool:
-    if lit in _SAFE_REDACTED_TOKENS:
+    if lit in _SAFE_REDACTED_TOKENS or _INDEXED_SAFE_LIT_RE.match(lit):
         return True
     if "ViewDefinition" in lit:
         return True

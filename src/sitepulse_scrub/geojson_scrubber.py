@@ -15,8 +15,10 @@ LLMs, QGIS/ArcGIS subcontractors, or external viewers with 0.0000 m relative geo
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import re
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -79,8 +81,21 @@ def is_geojson_text(text: str) -> bool:
     return isinstance(obj, dict) and str(obj.get("type") or "") in GEOJSON_TYPES
 
 
+def is_kmz_bytes(raw: bytes) -> bool:
+    """Return True if raw bytes are a valid ZIP/KMZ archive containing at least one .kml entry."""
+    if not raw or len(raw) < 22 or raw[:4] != b"PK\x03\x04":
+        return False
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+            return any(n.lower().endswith(".kml") for n in zf.namelist())
+    except Exception:
+        return False
+
+
 def detect_gis_format(text: str, filename: str = "") -> str:
     ext = Path(filename).suffix.lower() if filename else ""
+    if ext == ".kmz":
+        return "kmz"
     if ext == ".kml" or is_kml_text(text):
         return "kml"
     if ext == ".geojson" or is_geojson_text(text):
@@ -88,35 +103,35 @@ def detect_gis_format(text: str, filename: str = "") -> str:
     return "unknown"
 
 
-def _collect_geojson_xy(node: Any, xs: list[float], ys: list[float]) -> None:
+def _collect_geojson_xy(node: Any, xs: list[float], ys: list[float], *, include_zero: bool = False) -> None:
     if isinstance(node, dict):
         gtype = node.get("type")
         if gtype in ("Point", "MultiPoint", "LineString", "MultiLineString", "Polygon", "MultiPolygon"):
-            _collect_coord_array(node.get("coordinates"), xs, ys)
+            _collect_coord_array(node.get("coordinates"), xs, ys, include_zero=include_zero)
         elif gtype == "GeometryCollection":
             for g in node.get("geometries") or []:
-                _collect_geojson_xy(g, xs, ys)
+                _collect_geojson_xy(g, xs, ys, include_zero=include_zero)
         elif gtype == "Feature":
-            _collect_geojson_xy(node.get("geometry"), xs, ys)
+            _collect_geojson_xy(node.get("geometry"), xs, ys, include_zero=include_zero)
         elif gtype == "FeatureCollection":
             for f in node.get("features") or []:
-                _collect_geojson_xy(f, xs, ys)
+                _collect_geojson_xy(f, xs, ys, include_zero=include_zero)
     elif isinstance(node, list):
         for item in node:
-            _collect_geojson_xy(item, xs, ys)
+            _collect_geojson_xy(item, xs, ys, include_zero=include_zero)
 
 
-def _collect_coord_array(arr: Any, xs: list[float], ys: list[float]) -> None:
+def _collect_coord_array(arr: Any, xs: list[float], ys: list[float], *, include_zero: bool = False) -> None:
     if not isinstance(arr, list) or not arr:
         return
     if isinstance(arr[0], (int, float)) and len(arr) >= 2 and isinstance(arr[1], (int, float)):
         x, y = float(arr[0]), float(arr[1])
-        if abs(x) > 1e-9 or abs(y) > 1e-9:
+        if include_zero or abs(x) > 1e-9 or abs(y) > 1e-9:
             xs.append(x)
             ys.append(y)
         return
     for sub in arr:
-        _collect_coord_array(sub, xs, ys)
+        _collect_coord_array(sub, xs, ys, include_zero=include_zero)
 
 
 def _shift_coord_array(arr: Any, ox: float, oy: float, decimals: int, counter: list[int]) -> Any:
@@ -286,7 +301,7 @@ def _scrub_geojson_text(
     _collect_geojson_xy(obj, xs, ys)
     ox = min(xs) if xs else 0.0
     oy = min(ys) if ys else 0.0
-    is_projected = any(abs(v) > 180.0 for v in xs) or any(abs(v) > 90.0 for v in ys)
+    is_projected = any(abs(v) > 360.0 for v in xs) or any(abs(v) > 360.0 for v in ys)
     decimals = 4 if is_projected else 6
     do_shift = bool(shift_coordinates and xs and ys and (abs(ox) > 1e-6 or abs(oy) > 1e-6))
 
@@ -476,6 +491,14 @@ def _scrub_kml_text(
     }
 
 
+_INDEXED_SAFE_TOKEN_RE = re.compile(r"^\[[A-Z][A-Z0-9_]{1,24}_\d{2,4}\]$")
+
+
+def _is_safe_gis_token(val: str) -> bool:
+    s = str(val or "").strip()
+    return s in ("[REDACTED_PROP]", "[REDACTED_META]", "[WORKSTATION_PATH]") or bool(_INDEXED_SAFE_TOKEN_RE.match(s))
+
+
 def audit_gis_text(
     text: str,
     *,
@@ -494,8 +517,8 @@ def audit_gis_text(
             return [{"rule": "gis_invalid_json", "severity": "error", "message": f"Invalid GeoJSON: {exc}"}]
         xs: list[float] = []
         ys: list[float] = []
-        _collect_geojson_xy(obj, xs, ys)
-        if xs and ys and (max(abs(v) for v in xs) > 1.0 or max(abs(v) for v in ys) > 1.0):
+        _collect_geojson_xy(obj, xs, ys, include_zero=True)
+        if xs and ys and (abs(min(xs)) > 1e-3 or abs(min(ys)) > 1e-3):
             findings.append({
                 "rule": "gis_absolute_coordinates",
                 "severity": "error",
@@ -515,7 +538,7 @@ def audit_gis_text(
                 if n.get("type") == "Feature" and isinstance(n.get("properties"), dict):
                     for k, v in n["properties"].items():
                         sv = str(v or "").strip()
-                        if not sv or sv in ("[REDACTED_PROP]", "[REDACTED_META]"):
+                        if not sv or _is_safe_gis_token(sv):
                             continue
                         if SENSITIVE_PROP_KEY_RE.search(str(k)):
                             findings.append({
@@ -566,7 +589,7 @@ def audit_gis_text(
                     ys.append(float(parts[1]))
                 except ValueError:
                     pass
-        if xs and ys and (max(abs(v) for v in xs) > 1.0 or max(abs(v) for v in ys) > 1.0):
+        if xs and ys and (abs(min(xs)) > 1e-3 or abs(min(ys)) > 1e-3):
             findings.append({
                 "rule": "kml_absolute_coordinates",
                 "severity": "error",
@@ -585,7 +608,7 @@ def audit_gis_text(
                 pass
         for m in KML_SENSITIVE_TAG_RE.finditer(text):
             val = m.group(2).strip()
-            if val and val != "[REDACTED_META]":
+            if val and not _is_safe_gis_token(val):
                 findings.append({
                     "rule": "kml_sensitive_metadata",
                     "severity": "error",
@@ -594,7 +617,7 @@ def audit_gis_text(
         for rx in (KML_EXTENDED_DATA_RE, KML_SIMPLE_DATA_RE):
             for m in rx.finditer(text):
                 k, val = m.group(2), m.group(3).strip()
-                if val and val != "[REDACTED_PROP]" and SENSITIVE_PROP_KEY_RE.search(k):
+                if val and not _is_safe_gis_token(val) and SENSITIVE_PROP_KEY_RE.search(k):
                     findings.append({
                         "rule": "kml_sensitive_extended_data",
                         "severity": "error",
@@ -643,6 +666,224 @@ def scrub_gis_text(
     raise ValueError("Unsupported GIS format: expected RFC 7946 GeoJSON (.geojson/.json) or OGC KML 2.2 (.kml).")
 
 
+def audit_kmz_bytes(
+    raw_bytes: bytes,
+    *,
+    policy: ScrubPolicy | None = None,
+) -> list[dict[str, Any]]:
+    """Forensically audit a compressed Google Earth .KMZ archive (all KML entries + embedded JPEGs)."""
+    from .binary_audit import inspect_jpeg_binary_markers
+
+    pol = policy or ScrubPolicy()
+    if not raw_bytes or raw_bytes[:4] != b"PK\x03\x04":
+        return [{"rule": "kmz_invalid_zip", "severity": "error", "message": "File is not a valid ZIP/KMZ archive."}]
+    findings: list[dict[str, Any]] = []
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+            kml_names = [n for n in zf.namelist() if n.lower().endswith(".kml")]
+            if not kml_names:
+                return [{"rule": "kmz_missing_kml", "severity": "error", "message": "KMZ archive contains no .kml entry."}]
+            for name in kml_names:
+                txt = zf.read(name).decode("utf-8", errors="replace")
+                for f in audit_gis_text(txt, policy=pol, filename=name):
+                    item = dict(f)
+                    item["kmz_member"] = name
+                    findings.append(item)
+            for name in zf.namelist():
+                if name.lower().endswith((".jpg", ".jpeg")):
+                    chk = inspect_jpeg_binary_markers(zf.read(name))
+                    if not chk.get("clean", False):
+                        findings.append({
+                            "rule": "kmz_embedded_jpeg_exif",
+                            "severity": "error",
+                            "kmz_member": name,
+                            "message": f"Embedded KMZ photo `{name}` contains EXIF/GPS markers: {chk.get('metadata_markers')}",
+                        })
+    except Exception as exc:
+        return [{"rule": "kmz_corrupt_archive", "severity": "error", "message": f"Unable to parse KMZ ZIP: {exc}"}]
+    return findings[:120]
+
+
+def scrub_kmz_bytes(
+    raw_bytes: bytes,
+    *,
+    policy: ScrubPolicy | None = None,
+    shift_coordinates: bool = True,
+    scrub_crs: bool = True,
+    scrub_properties: bool = True,
+    strip_embedded_jpeg_exif: bool = True,
+) -> dict[str, Any]:
+    """Deterministically anonymize a compressed Google Earth `.kmz` archive (shared origin across all KMLs + 0-EXIF embedded JPEGs)."""
+    pol = policy or ScrubPolicy()
+    if not raw_bytes or raw_bytes[:4] != b"PK\x03\x04":
+        raise ValueError("Invalid KMZ archive: expected ZIP header PK\\x03\\x04.")
+
+    with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+        members = zf.infolist()
+        kml_texts: dict[str, str] = {}
+        raw_members: dict[str, bytes] = {}
+        for info in members:
+            data = zf.read(info.filename)
+            raw_members[info.filename] = data
+            if info.filename.lower().endswith(".kml"):
+                kml_texts[info.filename] = data.decode("utf-8", errors="replace")
+
+    if not kml_texts:
+        raise ValueError("KMZ archive contains no .kml document (expected doc.kml).")
+
+    # Compute ONE shared deterministic (ox, oy) origin across ALL KML layers inside the KMZ!
+    xs: list[float] = []
+    ys: list[float] = []
+    for txt in kml_texts.values():
+        for m in KML_COORDS_BLOCK_RE.finditer(txt):
+            for tok in m.group(2).strip().split():
+                parts = tok.split(",")
+                if len(parts) >= 2:
+                    try:
+                        x, y = float(parts[0]), float(parts[1])
+                        if abs(x) > 1e-9 or abs(y) > 1e-9:
+                            xs.append(x)
+                            ys.append(y)
+                    except ValueError:
+                        pass
+        for m in KML_GX_COORD_RE.finditer(txt):
+            parts = m.group(2).strip().split()
+            if len(parts) >= 2:
+                try:
+                    x, y = float(parts[0]), float(parts[1])
+                    if abs(x) > 1e-9 or abs(y) > 1e-9:
+                        xs.append(x)
+                        ys.append(y)
+                except ValueError:
+                    pass
+
+    ox = min(xs) if xs else 0.0
+    oy = min(ys) if ys else 0.0
+    do_shift = bool(shift_coordinates and xs and ys and (abs(ox) > 1e-6 or abs(oy) > 1e-6))
+
+    counts: dict[str, int] = {}
+    total_shifted = 0
+    total_placemarks = 0
+    exif_stripped_jpegs = 0
+    out_buf = io.BytesIO()
+
+    with zipfile.ZipFile(out_buf, "w", compression=zipfile.ZIP_DEFLATED) as out_zf:
+        for name, data in raw_members.items():
+            if name in kml_texts:
+                txt = kml_texts[name]
+                # Apply shared origin shift & scrub
+                k_out = txt
+                if do_shift:
+                    def _repl_coords(m: re.Match[str]) -> str:
+                        nonlocal total_shifted
+                        new_toks: list[str] = []
+                        for tok in m.group(2).strip().split():
+                            parts = tok.split(",")
+                            if len(parts) >= 2:
+                                try:
+                                    x = float(parts[0]) - ox
+                                    y = float(parts[1]) - oy
+                                    total_shifted += 1
+                                    if len(parts) >= 3:
+                                        new_toks.append(f"{x:.6f},{y:.6f},{parts[2]}")
+                                    else:
+                                        new_toks.append(f"{x:.6f},{y:.6f}")
+                                    continue
+                                except ValueError:
+                                    pass
+                            new_toks.append(tok)
+                        return f"{m.group(1)}{' '.join(new_toks)}{m.group(3)}"
+
+                    def _repl_gx(m: re.Match[str]) -> str:
+                        nonlocal total_shifted
+                        parts = m.group(2).strip().split()
+                        if len(parts) >= 2:
+                            try:
+                                x = float(parts[0]) - ox
+                                y = float(parts[1]) - oy
+                                total_shifted += 1
+                                rest = " " + " ".join(parts[2:]) if len(parts) > 2 else ""
+                                return f"{m.group(1)}{x:.6f} {y:.6f}{rest}{m.group(3)}"
+                            except ValueError:
+                                pass
+                        return m.group(0)
+
+                    k_out = KML_COORDS_BLOCK_RE.sub(_repl_coords, k_out)
+                    k_out = KML_GX_COORD_RE.sub(_repl_gx, k_out)
+
+                if scrub_crs or do_shift:
+                    def _repl_lookat(m: re.Match[str]) -> str:
+                        try:
+                            if abs(float(m.group(2).strip())) > 1e-6:
+                                counts["camera_lookat_zeroed"] = counts.get("camera_lookat_zeroed", 0) + 1
+                                return f"{m.group(1)}0.000000{m.group(3)}"
+                        except ValueError:
+                            pass
+                        return m.group(0)
+                    k_out = KML_LOOKAT_LONLAT_RE.sub(_repl_lookat, k_out)
+
+                if scrub_properties:
+                    def _repl_sens_tag(m: re.Match[str]) -> str:
+                        inner = m.group(2).strip()
+                        if inner and inner != "[REDACTED_META]":
+                            counts["sensitive_properties"] = counts.get("sensitive_properties", 0) + 1
+                            return f"{m.group(1)}[REDACTED_META]{m.group(3)}"
+                        return m.group(0)
+
+                    def _repl_kv(m: re.Match[str]) -> str:
+                        key, val = m.group(2), m.group(3)
+                        if val.strip() and SENSITIVE_PROP_KEY_RE.search(key):
+                            counts["sensitive_properties"] = counts.get("sensitive_properties", 0) + 1
+                            return f"{m.group(1)}[REDACTED_PROP]{m.group(4)}"
+                        cleaned = _scrub_prop_value(val, policy=pol, counts=counts)
+                        return f"{m.group(1)}{cleaned}{m.group(4)}"
+
+                    def _repl_name_desc(m: re.Match[str]) -> str:
+                        return f"{m.group(1)}{_scrub_prop_value(m.group(2), policy=pol, counts=counts)}{m.group(3)}"
+
+                    k_out = KML_SENSITIVE_TAG_RE.sub(_repl_sens_tag, k_out)
+                    k_out = KML_EXTENDED_DATA_RE.sub(_repl_kv, k_out)
+                    k_out = KML_SIMPLE_DATA_RE.sub(_repl_kv, k_out)
+                    k_out = KML_NAME_DESC_RE.sub(_repl_name_desc, k_out)
+
+                total_placemarks += len(re.findall(r"<Placemark\b", k_out, re.IGNORECASE))
+                out_zf.writestr(name, k_out.encode("utf-8"))
+            elif strip_embedded_jpeg_exif and name.lower().endswith((".jpg", ".jpeg")):
+                from .exif_stripper import strip_jpeg_bytes
+
+                clean_jpg, jstats = strip_jpeg_bytes(data)
+                if jstats.get("bytes_stripped", 0) > 0:
+                    exif_stripped_jpegs += 1
+                    counts["embedded_jpeg_exif_stripped"] = counts.get("embedded_jpeg_exif_stripped", 0) + 1
+                out_zf.writestr(name, clean_jpg)
+            else:
+                out_zf.writestr(name, data)
+
+    if total_shifted > 0:
+        counts["coordinates_shifted"] = total_shifted
+
+    scrubbed_bytes = out_buf.getvalue()
+    post = audit_kmz_bytes(scrubbed_bytes, policy=pol)
+    return {
+        "brand": "SitePulse by INLUX",
+        "format": "kmz",
+        "coordinate_system_detected": "wgs84_lonlat",
+        "coordinate_shift_applied": do_shift,
+        "local_origin_offset_redacted": bool(do_shift),
+        "kml_entries_processed": len(kml_texts),
+        "embedded_jpegs_stripped": exif_stripped_jpegs,
+        "features_preserved": total_placemarks,
+        "coordinates_shifted": total_shifted,
+        "total_redactions": sum(counts.values()),
+        "redactions_by_category": counts,
+        "original_sha256": hashlib.sha256(raw_bytes).hexdigest(),
+        "scrubbed_sha256": hashlib.sha256(scrubbed_bytes).hexdigest(),
+        "residual_findings": len(post),
+        "verified_clean": len(post) == 0,
+        "scrubbed_kmz_bytes": scrubbed_bytes,
+    }
+
+
 def scrub_gis_file(
     src_path: str | Path,
     dst_path: str | Path | None = None,
@@ -654,7 +895,24 @@ def scrub_gis_file(
 ) -> dict[str, Any]:
     src = Path(src_path)
     dst = Path(dst_path) if dst_path else src
-    raw_text = src.read_text(encoding="utf-8", errors="replace")
+    raw_bytes = src.read_bytes()
+    if src.suffix.lower() == ".kmz" or is_kmz_bytes(raw_bytes):
+        res = scrub_kmz_bytes(
+            raw_bytes,
+            policy=policy,
+            shift_coordinates=shift_coordinates,
+            scrub_crs=scrub_crs,
+            scrub_properties=scrub_properties,
+        )
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(res["scrubbed_kmz_bytes"])
+        out = dict(res)
+        out.pop("scrubbed_kmz_bytes", None)
+        out["src_path"] = str(src)
+        out["dst_path"] = str(dst)
+        return out
+
+    raw_text = raw_bytes.decode("utf-8", errors="replace")
     res = scrub_gis_text(
         raw_text,
         policy=policy,

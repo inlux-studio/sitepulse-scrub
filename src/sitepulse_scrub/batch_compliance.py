@@ -17,6 +17,15 @@ from .geojson_scrubber import is_geojson_text, scrub_gis_file
 from .ifc_scrubber import scrub_ifc_file
 from .landxml_scrubber import is_landxml_text, scrub_landxml_file
 from .licensing import FREE_AUDIT_FILE_LIMIT, UPGRADE_URL, require_entitlement, verify_license
+from .restore_vault import (
+    RESTORE_MAP_SCHEMA,
+    ReversibleTokenTable,
+    scrub_dxf_reversible,
+    scrub_gis_reversible,
+    scrub_ifc_reversible,
+    scrub_landxml_reversible,
+    scrub_text_reversible,
+)
 from .rules import ScrubPolicy
 from .text_scrubber import scrub_text_file
 
@@ -223,8 +232,9 @@ def batch_scrub_directory(
     redact_photos: bool = False,
     emit_sarif: bool = True,
     emit_certificate: bool = True,
+    restore_map_out: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Pro recursive directory scrubber + post-scrub zero-leak verification + SARIF/Certificate."""
+    """Pro recursive directory scrubber + post-scrub zero-leak verification + SARIF/Certificate + optional local-only Restore Vault."""
     lic = require_entitlement("batch_scrub", license_key, allow_network=allow_network)
     src = Path(src_dir)
     out = Path(out_dir)
@@ -235,9 +245,13 @@ def batch_scrub_directory(
 
     files = _collect_files(src)
     processed: list[dict[str, Any]] = []
+    use_vault = restore_map_out is not None
+    shared_table = ReversibleTokenTable() if use_vault else None
+    bundle_files_map: dict[str, Any] = {}
 
     for fp in files:
         rel = fp.relative_to(src) if src.is_dir() else Path(fp.name)
+        rel_posix = rel.as_posix()
         dst = out / rel
         ext = fp.suffix.lower()
 
@@ -251,19 +265,57 @@ def batch_scrub_directory(
                 info = strip_jpeg_file(fp, dst)
                 processed.append({"file": str(rel), "action": "strip_exif_lossless", "ok": info["verified_clean"]})
         elif ext in IFC_EXTS:
-            info = scrub_ifc_file(fp, dst, policy=pol)
+            if use_vault:
+                raw_t = fp.read_text(encoding="utf-8", errors="replace")
+                info = scrub_ifc_reversible(raw_t, filename=rel_posix, policy=pol, table=shared_table)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(info["scrubbed_ifc"], encoding="utf-8")
+                bundle_files_map[rel_posix] = info["restore_map"]
+            else:
+                info = scrub_ifc_file(fp, dst, policy=pol)
             processed.append({"file": str(rel), "action": "scrub_ifc_bim", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
         elif ext in DXF_EXTS:
-            info = scrub_dxf_file(fp, dst, policy=pol)
+            if use_vault:
+                raw_t = fp.read_text(encoding="utf-8", errors="replace")
+                info = scrub_dxf_reversible(raw_t, filename=rel_posix, policy=pol, table=shared_table)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(info["scrubbed_dxf"], encoding="utf-8")
+                bundle_files_map[rel_posix] = info["restore_map"]
+            else:
+                info = scrub_dxf_file(fp, dst, policy=pol)
             processed.append({"file": str(rel), "action": "scrub_dxf_cad", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
         elif ext in LANDXML_EXTS or (ext == ".xml" and is_landxml_text(fp.read_bytes()[:4096].decode("utf-8", errors="ignore"))):
-            info = scrub_landxml_file(fp, dst, policy=pol)
+            if use_vault:
+                raw_t = fp.read_text(encoding="utf-8", errors="replace")
+                info = scrub_landxml_reversible(raw_t, filename=rel_posix, policy=pol, table=shared_table)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(info["scrubbed_landxml"], encoding="utf-8")
+                bundle_files_map[rel_posix] = info["restore_map"]
+            else:
+                info = scrub_landxml_file(fp, dst, policy=pol)
             processed.append({"file": str(rel), "action": "scrub_landxml_survey", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
         elif ext in GIS_EXTS or (ext == ".json" and is_geojson_text(fp.read_text(encoding="utf-8", errors="ignore"))):
-            info = scrub_gis_file(fp, dst, policy=pol)
+            if use_vault:
+                raw_b = fp.read_bytes()
+                info = scrub_gis_reversible(raw_b, filename=rel_posix, policy=pol, table=shared_table)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                if info["format"] == "kmz":
+                    dst.write_bytes(info["scrubbed_kmz_bytes"])
+                else:
+                    dst.write_text(info["scrubbed_gis"], encoding="utf-8")
+                bundle_files_map[rel_posix] = info["restore_map"]
+            else:
+                info = scrub_gis_file(fp, dst, policy=pol)
             processed.append({"file": str(rel), "action": f"scrub_gis_{info['format']}", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
         elif ext in TEXT_EXTS:
-            info = scrub_text_file(fp, dst, policy=pol)
+            if use_vault:
+                raw_t = fp.read_text(encoding="utf-8", errors="replace")
+                info = scrub_text_reversible(raw_t, policy=pol, filename=rel_posix, table=shared_table)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(info["scrubbed_text"], encoding="utf-8")
+                bundle_files_map[rel_posix] = info["restore_map"]
+            else:
+                info = scrub_text_file(fp, dst, policy=pol)
             processed.append({"file": str(rel), "action": "scrub_text", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
         elif ext in PDF_EXTS:
             if redact_cad:
@@ -282,6 +334,23 @@ def batch_scrub_directory(
 
     post_audit = audit_path(out, policy=pol, license_key=license_key, allow_network=allow_network)
     outputs_written: dict[str, str] = {}
+
+    if use_vault and restore_map_out is not None and shared_table is not None:
+        rm_path = Path(restore_map_out)
+        rm_path.parent.mkdir(parents=True, exist_ok=True)
+        bundle_vault = {
+            "schema": RESTORE_MAP_SCHEMA,
+            "brand": "SitePulse by INLUX",
+            "local_only_do_not_upload": True,
+            "created_at_utc": datetime.now(timezone.utc).isoformat(),
+            "format": "bundle",
+            "source_dir": str(src),
+            "token_count": len(shared_table.token_to_orig),
+            "tokens": dict(shared_table.token_to_orig),
+            "files": bundle_files_map,
+        }
+        rm_path.write_text(json.dumps(bundle_vault, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        outputs_written["restore_map_local_only"] = str(rm_path)
 
     if emit_sarif:
         sarif_path = out / "sitepulse_audit.sarif.json"
