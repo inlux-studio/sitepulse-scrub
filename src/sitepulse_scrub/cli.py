@@ -138,16 +138,18 @@ def main(argv: list[str] | None = None) -> int:
     p_cbin.add_argument("--policy", type=Path, default=None)
     p_cbin.add_argument("--out", type=Path, default=None)
 
-    # redact-cad (Pro)
-    p_cad = sub.add_parser("redact-cad", help="[Pro] Deep-redact a CAD PDF (title block + PE seals + auto scanned OCR + 0-text raster rebuild).")
+    # redact-cad (Page 1 Free Unwatermarked; Pro/Team Multi-Page)
+    p_cad = sub.add_parser("redact-cad", help="Deep-redact a CAD PDF (Page 1 free unwatermarked; Pro/Team unlocks all pages + auto scanned OCR + <=25MB AI size guard).")
     p_cad.add_argument("src", type=Path)
     p_cad.add_argument("-o", "--out", type=Path, required=True)
     p_cad.add_argument("--preset", choices=sorted(CAD_LAYOUT_PRESETS.keys()), default="iso-19650")
     p_cad.add_argument("--policy", type=Path, default=None)
     p_cad.add_argument("--template", type=Path, default=None, help="Reusable company title-block template (.spg-template.json).")
     p_cad.add_argument("--format", dest="output_format", choices=["png", "jpeg"], default="png", help="Output raster encoding: 'png' (lossless sharp CAD linework, default) or 'jpeg' (compact).")
+    p_cad.add_argument("--max-mb", type=float, default=25.0, help="AI Upload Size Guard target in MB (default 25.0 for Claude 32MB/ChatGPT 50MB; 0 = unlimited).")
     p_cad.add_argument("--ocr", action="store_true", help="Force RapidOCR on all pages (alias for --ocr-mode always).")
     p_cad.add_argument("--ocr-mode", choices=["auto", "always", "off"], default="auto", help="OCR strategy: 'auto' (default: auto-runs on scanned <40-word sheets), 'always', or 'off'.")
+    p_cad.add_argument("--require-all-pages", action="store_true", help="Fail with exit code 3 if unlicensed instead of exporting Page 1 free.")
     p_cad.add_argument("--license-key", default=None)
 
     # doctor
@@ -162,9 +164,10 @@ def main(argv: list[str] | None = None) -> int:
     p_wtc.add_argument("--policy", type=Path, default=None)
     p_wtc.add_argument("--vault", type=Path, default=None, help="Optional Persistent Project Vault JSON (stored outside out-dir).")
     p_wtc.add_argument("--restore-dir", type=Path, default=None, help="Optional local-only folder outside out-dir for per-file restore maps.")
-    p_wtc.add_argument("--redact-cad", action="store_true", help="[Pro] Deep-redact dropped CAD PDFs.")
+    p_wtc.add_argument("--redact-cad", action="store_true", help="Deep-redact dropped CAD PDFs (Page 1 free unwatermarked; Pro/Team unlocks all pages).")
     p_wtc.add_argument("--redact-photos", action="store_true", help="[Pro] Visually redact faces & signboards in dropped photos.")
     p_wtc.add_argument("--ocr-mode", choices=["auto", "always", "off"], default="auto")
+    p_wtc.add_argument("--max-mb", type=float, default=25.0, help="AI Upload Size Guard in MB for redacted CAD PDFs (default 25.0; 0 = unlimited).")
     p_wtc.add_argument("--interval", type=float, default=2.0, help="Polling interval in seconds (default 2.0).")
     p_wtc.add_argument("--once", action="store_true", help="Run a single pass and exit (ideal for CI/cron).")
     p_wtc.add_argument("--license-key", default=None)
@@ -704,6 +707,7 @@ def main(argv: list[str] | None = None) -> int:
                 redact_cad=args.redact_cad,
                 redact_photos=args.redact_photos,
                 ocr_mode=args.ocr_mode,
+                max_mb=args.max_mb,
                 interval_sec=args.interval,
                 once=args.once,
             )
@@ -724,6 +728,8 @@ def main(argv: list[str] | None = None) -> int:
                 license_key=args.license_key,
                 ocr_mode=eff_mode,
                 output_format=args.output_format,
+                allow_free_page1=not args.require_all_pages,
+                max_mb=args.max_mb,
             )
             _dump(res)
             return 0 if res["verified_zero_text_and_metadata"] else 2

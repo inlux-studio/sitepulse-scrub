@@ -1797,8 +1797,9 @@ def test_v013_doctor_watch_folder_and_apac_phones() -> None:
 
     # 2. `doctor` returns clean actionable diagnostics
     doc = run_environment_doctor(allow_network=False)
-    assert doc["ok"] is True and doc["version"] == "0.14.0"
+    assert doc["ok"] is True and doc["version"] == "0.15.0"
     assert "core_17_format_engine" in doc["capabilities"] and "site_photo_yunet_dnn" in doc["capabilities"]
+    assert "reversible_llm_proxy" in doc["capabilities"]
     assert cli_main(["doctor"]) == 0
 
     # 3. `watch --once` scrubs dropped multi-format files & skips unchanged SHA-256 on second pass
@@ -1862,8 +1863,11 @@ def test_v014_zero_code_team_starter_kit_cli_and_zip() -> None:
 
             bat_bytes = zf.read("SitePulse_ZeroCode_Team_Kit/Start_SitePulse_Watch_Windows.bat")
             assert b"\r\n" in bat_bytes and b"sitepulse_scrub watch" in bat_bytes
+            assert b"sitepulse-scrub[ocr]" in bat_bytes and b"--max-mb 25" in bat_bytes
             sh_info = zf.getinfo("SitePulse_ZeroCode_Team_Kit/Start_SitePulse_Watch_macOS.command")
             assert (sh_info.external_attr >> 16) & 0o111, "macOS .command must carry Unix +x permissions"
+            sh_bytes = zf.read("SitePulse_ZeroCode_Team_Kit/Start_SitePulse_Watch_macOS.command")
+            assert b"sitepulse-scrub[ocr]" in sh_bytes and b"--max-mb 25" in sh_bytes
             prx_sh = zf.read("SitePulse_ZeroCode_Team_Kit/Start_SitePulse_LLM_Proxy_macOS.command").decode("utf-8")
             assert "https://api.anthropic.com" in prx_sh and "--port 8799" in prx_sh
 
@@ -1871,6 +1875,206 @@ def test_v014_zero_code_team_starter_kit_cli_and_zip() -> None:
         dir_out = Path(td) / "kit_dir"
         res_dir = generate_team_starter_kit(dir_out, preset="iso-19650", custom_entities=["Test Corp"])
         assert res_dir["ok"] is True and (dir_out / "sitepulse_policy.json").is_file()
+
+
+def test_v015_llm_proxy_json_sse_streaming_torture() -> None:
+    """Torture-test v0.15.0 JSON-aware SSE streaming: char-by-char split tokens + quotes/backslashes/newlines/CJK -> 0 JSON corruption!"""
+    import threading
+    import urllib.request
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from sitepulse_scrub.llm_proxy import create_reversible_proxy_server
+
+    evil_org = 'Apex "Pier 7" Builders\\West\nUnit-A'
+    evil_email = "ops.lead@apexcivil.com"
+    captured_upstream: list[dict] = []
+
+    class _TortureMockLLM(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8")
+            req_j = json.loads(raw)
+            captured_upstream.append(req_j)
+            user_msg = req_j["messages"][0]["content"]
+            mode = req_j.get("test_mode", "openai")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.end_headers()
+
+            if mode == "openai":
+                # Emit 1 character per OpenAI SSE delta chunk + trailing partial bracket `[O` + [DONE]
+                full_reply = f"OK -> {user_msg} | literal [O"
+                for ch in full_reply:
+                    ev = {"id": "chatcmpl-1", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"content": ch}, "finish_reason": None}]}
+                    self.wfile.write(f"data: {json.dumps(ev, ensure_ascii=False)}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+                stop_ev = {"id": "chatcmpl-1", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+                self.wfile.write(f"data: {json.dumps(stop_ev)}\n\n".encode("utf-8"))
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+                return
+
+            if mode == "anthropic":
+                # Anthropic text_delta + input_json_delta (tool call partial_json) split right in the middle of tokens!
+                self.wfile.write(b"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n")
+                for i in range(0, len(user_msg), 3):
+                    ev = {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": user_msg[i : i + 3]}}
+                    self.wfile.write(f"event: content_block_delta\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n".encode("utf-8"))
+                self.wfile.write(b"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
+
+                # Tool call partial_json containing a scrubbed token that expands to quotes, backslash & newline!
+                tok_matches = re.findall(r"\[[A-Z0-9_]+\]", user_msg)
+                org_tok = tok_matches[0] if tok_matches else "[ORG_01]"
+                tool_json_str = json.dumps({"contractor": org_tok, "ok": True}, ensure_ascii=False)
+                self.wfile.write(b"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"log_rfi\",\"input\":{}}}\n\n")
+                for i in range(0, len(tool_json_str), 2):
+                    ev = {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": tool_json_str[i : i + 2]}}
+                    self.wfile.write(f"event: content_block_delta\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n".encode("utf-8"))
+                self.wfile.write(b"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n")
+                self.wfile.write(b"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+                self.wfile.flush()
+                return
+
+    mock_srv = ThreadingHTTPServer(("127.0.0.1", 0), _TortureMockLLM)
+    mock_port = mock_srv.server_address[1]
+    threading.Thread(target=mock_srv.serve_forever, daemon=True).start()
+
+    pol = ScrubPolicy(custom_entities=[evil_org])
+    with tempfile.TemporaryDirectory(prefix="sp_sse_v015_") as td:
+        prx_srv, _ = create_reversible_proxy_server(
+            upstream_url=f"http://127.0.0.1:{mock_port}",
+            host="127.0.0.1",
+            port=0,
+            policy=pol,
+            vault_path=Path(td) / "vault.json",
+        )
+        prx_port = prx_srv.server_address[1]
+        threading.Thread(target=prx_srv.serve_forever, daemon=True).start()
+        try:
+            prompt = f"Audit contractor {evil_org} email {evil_email}."
+
+            # 1. OpenAI char-by-char SSE torture
+            req1 = urllib.request.Request(
+                f"http://127.0.0.1:{prx_port}/v1/chat/completions",
+                data=json.dumps({"model": "gpt-test", "stream": True, "test_mode": "openai", "messages": [{"role": "user", "content": prompt}]}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req1, timeout=10) as r1:
+                raw_sse1 = r1.read().decode("utf-8")
+            assert evil_org not in json.dumps(captured_upstream[0])
+            assert evil_email not in json.dumps(captured_upstream[0])
+            oai_chunks = []
+            saw_done = False
+            for ln in raw_sse1.splitlines():
+                if not ln.startswith("data: "):
+                    continue
+                pl = ln[6:].strip()
+                if pl == "[DONE]":
+                    saw_done = True
+                    continue
+                parsed = json.loads(pl)  # MUST NEVER RAISE JSONDecodeError!
+                for ch in parsed.get("choices") or []:
+                    d = ch.get("delta") or {}
+                    if isinstance(d.get("content"), str):
+                        oai_chunks.append(d["content"])
+            reassembled_oai = "".join(oai_chunks)
+            assert saw_done is True
+            assert reassembled_oai == f"OK -> {prompt} | literal [O", f"Mismatch: {reassembled_oai!r}"
+
+            # 2. Anthropic text_delta + input_json_delta partial_json torture
+            req2 = urllib.request.Request(
+                f"http://127.0.0.1:{prx_port}/v1/messages",
+                data=json.dumps({"model": "claude-test", "stream": True, "test_mode": "anthropic", "messages": [{"role": "user", "content": prompt}]}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req2, timeout=10) as r2:
+                raw_sse2 = r2.read().decode("utf-8")
+            anth_text = []
+            anth_pjson = []
+            for ln in raw_sse2.splitlines():
+                if not ln.startswith("data: "):
+                    continue
+                parsed = json.loads(ln[6:])  # MUST NEVER RAISE JSONDecodeError!
+                if parsed.get("type") == "content_block_delta":
+                    dl = parsed.get("delta") or {}
+                    if dl.get("type") == "text_delta":
+                        anth_text.append(dl.get("text", ""))
+                    elif dl.get("type") == "input_json_delta":
+                        anth_pjson.append(dl.get("partial_json", ""))
+            assert "".join(anth_text) == prompt, f"Anthropic text mismatch: {''.join(anth_text)!r}"
+            tool_args_obj = json.loads("".join(anth_pjson))  # Inner tool JSON MUST ALSO BE 100% VALID!
+            assert tool_args_obj["contractor"] == evil_org and tool_args_obj["ok"] is True
+        finally:
+            prx_srv.shutdown()
+            prx_srv.server_close()
+            mock_srv.shutdown()
+            mock_srv.server_close()
+
+
+def test_v015_watch_free_page1_and_ai_size_guard() -> None:
+    """Verify v0.15.0 Free-tier Page-1 unwatermarked watch/redact-cad (0 PermissionError!) + --max-mb AI Size Guard."""
+    try:
+        import pymupdf as fitz  # type: ignore
+    except ImportError:
+        try:
+            import fitz  # type: ignore
+        except ImportError:
+            return
+    from sitepulse_scrub.binary_audit import inspect_pdf_binary
+    from sitepulse_scrub.cad_redactor import redact_cad_pdf
+    from sitepulse_scrub.watch_folder import process_watch_folder_once
+
+    with tempfile.TemporaryDirectory(prefix="sp_v015_watch_p1_") as td:
+        in_d = Path(td) / "01_Raw"
+        out_d = Path(td) / "02_Clean"
+        in_d.mkdir()
+        pdf_path = in_d / "two_page_plan.pdf"
+        doc = fitz.open()
+        for idx in (1, 2):
+            pg = doc.new_page(width=842, height=595)
+            pg.insert_text((72, 100), f"Sheet {idx}: Apex Civil Consultants LLC — jane@apexcivil.com", fontsize=14)
+        doc.set_metadata({"author": "Jane Doe", "title": "Confidential Bridge Plan"})
+        doc.save(str(pdf_path))
+        doc.close()
+
+        # 1. Watch folder with --redact-cad & NO license key MUST succeed cleanly on Page 1 (zero PermissionError!)
+        res = process_watch_folder_once(
+            in_d,
+            out_d,
+            license_key="",
+            redact_cad=True,
+            ocr_mode="off",
+            max_mb=25.0,
+            allow_network=False,
+        )
+        assert res["ok"] is True and res["error_count"] == 0 and res["processed_count"] == 1, res
+        assert res["processed"][0]["action"] == "cad_pdf_redacted_page1_free"
+        assert "Page 1" in res["processed"][0].get("note", "")
+        out_pdf = out_d / "two_page_plan.pdf"
+        assert out_pdf.is_file()
+        chk = inspect_pdf_binary(out_pdf.read_bytes())
+        assert chk["clean"] is True and not chk["has_embedded_text_layer"], chk
+        out_doc = fitz.open(str(out_pdf))
+        assert len(out_doc) == 1
+        out_doc.close()
+
+        # 2. Direct redact_cad_pdf with allow_free_page1=True & tight max_mb triggers AI size guard cleanly
+        tight_out = Path(td) / "tight_ai_safe.pdf"
+        r_tight = redact_cad_pdf(
+            pdf_path,
+            tight_out,
+            license_key="",
+            allow_network=False,
+            allow_free_page1=True,
+            ocr_mode="off",
+            max_mb=0.04,
+        )
+        assert r_tight["verified_zero_text_and_metadata"] is True
+        assert r_tight["free_page1_mode"] is True and r_tight["pages_locked_free_tier"] == 1
+        assert r_tight["size_guard_applied"] is True and r_tight["output_size_bytes"] <= int(0.06 * 1024 * 1024)
 
 
 def test_package_zero_leak_18_rules() -> None:
@@ -1921,6 +2125,8 @@ if __name__ == "__main__":
         test_v012_yunet_bundled_model_present,
         test_v013_doctor_watch_folder_and_apac_phones,
         test_v014_zero_code_team_starter_kit_cli_and_zip,
+        test_v015_llm_proxy_json_sse_streaming_torture,
+        test_v015_watch_free_page1_and_ai_size_guard,
         test_package_zero_leak_18_rules,
     ]
     for fn in tests:

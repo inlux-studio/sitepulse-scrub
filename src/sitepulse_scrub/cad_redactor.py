@@ -13,13 +13,26 @@ from pathlib import Path
 from typing import Any
 
 from .binary_audit import inspect_pdf_binary
-from .licensing import require_entitlement
+from .licensing import require_entitlement, verify_license
 from .rules import ScrubPolicy, load_cad_template
 
 _SEAL_ANCHOR_RE = re.compile(
     r"\b(?:EXPIRES|PROFESSIONAL\s+(?:ENGINEER|LAND\s+SURVEYOR)|REGISTERED\s+PROFESSIONAL|ENGINEER\s+OF\s+RECORD)\b",
     re.IGNORECASE,
 )
+_OCR_ROLE_HEADER_RE = re.compile(
+    r"(?:\b(?:DRAWN|CHECKED|DESIGNED|APPROVED|PREPARED|REVIEWED|SEALED|SIGNED|SUBMITTED|PLOTTED)\s+BY\b|"
+    r"\b(?:CLIENT|OWNER|CONTRACTOR|CONSULTANT|ARCHITECT|ENGINEER\s+OF\s+RECORD|PROJECT\s+ENGINEER|SURVEYOR)\b|"
+    r"\b(?:BEARBEITET|GEZEICHNET|GEPR\u00dcFT|AUFTRAGGEBER|BAUHERR)\b|"
+    r"(?:\u4f5c\u6210\u8005|\u7167\u67fb|\u767a\u6ce8\u8005|\u8a2d\u8a08\u8005|\u8a2d\u8a08\u4eba|\u76e3\u9020|\u627f\u652c\u5ee0\u5546|\u59d4\u8a17\u55ae\u4f4d|\u7e6a\u5716|\u8907\u6838|\u6838\u5b9a))",
+    re.IGNORECASE,
+)
+_OCR_TECH_CALLOUT_RE = re.compile(
+    r"^(?:SCALE\b|SHEET\s+\d|SECTION\s+[A-Z0-9]|DETAIL\s+[A-Z0-9]|PLAN\b|ELEVATION\b|NOTES?\b|TYP\.?$|REV\.?\s*[A-Z0-9]?$|"
+    r"\d+(?:\.\d+)?\s*(?:mm|cm|m|in|ft|kN|MPa|psi|kgf)\b|[#D\u00d8\u03a6]\d+\s*@\s*\d+)",
+    re.IGNORECASE,
+)
+_OCR_ALPHA_OR_CJK_RE = re.compile(r"[A-Za-z\u00c0-\u024f\u3040-\u30ff\u4e00-\u9fff]{2,}")
 _PLOT_STAMP_TEXT_RE = re.compile(
     r"(?:\b(?:DRAWN|CHECKED|DESIGNED|APPROVED|PREPARED|REVIEWED|SEALED|SIGNED|SUBMITTED|PLOTTED)\s+BY\b|"
     r"\b(?:PLOT\s*(?:DATE|TIME|STAMP|BY)|FILE\s*(?:NAME|PATH)|DRAWING\s*FILE|DWG\s*NAME|SAVED\s*BY|USER\s*NAME)\b|"
@@ -198,16 +211,25 @@ def redact_cad_pdf(
     output_format: str = "png",
     use_ocr: bool | None = None,
     ocr_mode: str = "auto",
+    allow_free_page1: bool = False,
+    max_mb: float | None = 25.0,
 ) -> dict[str, Any]:
-    """Deep-redact a CAD PDF into a zero-metadata, zero-text-layer raster PDF (Pro feature).
+    """Deep-redact a CAD PDF into a zero-metadata, zero-text-layer raster PDF.
 
-    `ocr_mode`:
-      - `"auto"` (default when `use_ocr` is omitted): automatically invokes RapidOCR on scanned /
-        SHX-vectorized sheets (<40 embedded vector words) when `rapidocr-onnxruntime` is installed.
-      - `"always"` (or `use_ocr=True`): runs RapidOCR on every sheet.
-      - `"off"` (or `use_ocr=False`): disables raster OCR.
+    - Licensed Pro/Team keys unlock unlimited multi-page CAD PDFs.
+    - When `allow_free_page1=True` (used by CLI `redact-cad` & `watch`), unlicensed Free users get
+      Page 1 redacted cleanly with 0 watermarks instead of crashing with `PermissionError`.
+    - `max_mb` (default 25.0 MB for Claude 32 MB / ChatGPT 50 MB upload limits; `0` or `None` = unlimited)
+      automatically optimizes oversized multi-page raster PDFs via adaptive grayscale/JPEG compression
+      while keeping exact original physical PDF MediaBox dimensions.
+    - `ocr_mode`: `"auto"` (default: auto-runs RapidOCR on scanned <40-word sheets), `"always"`, or `"off"`.
     """
-    lic = require_entitlement("redact_cad", license_key, allow_network=allow_network)
+    if allow_free_page1:
+        lic = verify_license(license_key, allow_network=allow_network)
+        is_pro = lic.allows("redact_cad")
+    else:
+        lic = require_entitlement("redact_cad", license_key, allow_network=allow_network)
+        is_pro = True
     try:
         import cv2  # type: ignore
         try:
@@ -262,12 +284,16 @@ def redact_cad_pdf(
         _get_ocr_engine()
 
     in_doc = fitz.open(str(src))
+    total_source_pages = len(in_doc)
+    pages_to_process = total_source_pages if is_pro else min(1, total_source_pages)
+    pages_locked_free = max(0, total_source_pages - pages_to_process)
     out_doc = fitz.open()
     page_stats: list[dict[str, Any]] = []
     scanned_pages_detected: list[int] = []
+    rendered_pages_cache: list[tuple[Any, float, float]] = []
 
     try:
-        for page_idx in range(len(in_doc)):
+        for page_idx in range(pages_to_process):
             page = in_doc[page_idx]
             rect = page.rect
             zoom = pol.cad_target_width / float(max(rect.width, rect.height, 1.0))
@@ -421,20 +447,58 @@ def redact_cad_pdf(
                 )
                 ocr_res, _ = page_ocr_engine(inp)
                 if ocr_res:
+                    parsed_ocr: list[tuple[str, float, float, float, float]] = []
                     for poly, txt, conf in ocr_res:
                         if conf < 0.35:
                             continue
                         t = str(txt or "").strip()
                         if not t:
                             continue
-                        if any(k in t.lower() for k in kw_lower) or any(rx.search(t) for _, rx, _ in text_rules):
-                            xs = [pt[0] / ocr_scale for pt in poly]
-                            ys = [pt[1] / ocr_scale for pt in poly]
-                            bx1, by1, bx2, by2 = min(xs), min(ys), max(xs), max(ys)
-                            px = max(14, int((bx2 - bx1) * 0.16))
-                            py = max(10, int((by2 - by1) * 0.38))
-                            canvas_pii_boxes.append(_clamp(bx1 - px, by1 - py, bx2 + px, by2 + py, w, h))
-                            page_ocr_boxes += 1
+                        xs = [pt[0] / ocr_scale for pt in poly]
+                        ys = [pt[1] / ocr_scale for pt in poly]
+                        parsed_ocr.append((t, min(xs), min(ys), max(xs), max(ys)))
+
+                    hit_indices: set[int] = set()
+                    role_hdr_indices: list[int] = []
+                    for oi, (t, _x1, _y1, _x2, _y2) in enumerate(parsed_ocr):
+                        if _OCR_ROLE_HEADER_RE.search(t):
+                            role_hdr_indices.append(oi)
+                            hit_indices.add(oi)
+                        elif any(k in t.lower() for k in kw_lower) or any(rx.search(t) for _, rx, _ in text_rules):
+                            hit_indices.add(oi)
+
+                    # v0.15 Adjacent-line role-header identity capture (below or right-cell standalone names)
+                    for hi in role_hdr_indices:
+                        _, hx1, hy1, hx2, hy2 = parsed_ocr[hi]
+                        hh = max(12.0, hy2 - hy1)
+                        hw = max(24.0, hx2 - hx1)
+                        hmid_y = (hy1 + hy2) * 0.5
+                        for cj, (ct, cx1, cy1, cx2, cy2) in enumerate(parsed_ocr):
+                            if cj == hi or cj in hit_indices:
+                                continue
+                            if len(ct) < 2 or len(ct) > 72 or _OCR_TECH_CALLOUT_RE.search(ct):
+                                continue
+                            if not _OCR_ALPHA_OR_CJK_RE.search(ct):
+                                continue
+                            dy_below = cy1 - hy2
+                            below_ok = (
+                                -hh * 0.25 <= dy_below <= max(hh * 2.8, h * 0.052)
+                                and (
+                                    (min(hx2, cx2) - max(hx1, cx1)) > -max(hw * 0.35, w * 0.04)
+                                    or abs(cx1 - hx1) <= max(hw * 1.4, w * 0.16)
+                                )
+                            )
+                            cmid_y = (cy1 + cy2) * 0.5
+                            right_ok = abs(cmid_y - hmid_y) <= max(hh * 0.8, 14.0) and (hx2 - hh * 0.5) <= cx1 <= (hx2 + w * 0.22)
+                            if below_ok or right_ok:
+                                hit_indices.add(cj)
+
+                    for oi in sorted(hit_indices):
+                        _, bx1, by1, bx2, by2 = parsed_ocr[oi]
+                        px = max(14, int((bx2 - bx1) * 0.16))
+                        py = max(10, int((by2 - by1) * 0.38))
+                        canvas_pii_boxes.append(_clamp(bx1 - px, by1 - py, bx2 + px, by2 + py, w, h))
+                        page_ocr_boxes += 1
 
             def _paint_architectural_redaction(img: Any, x1: int, y1: int, x2: int, y2: int) -> None:
                 # Swiss zero-trust drafting block: obsidian #111216 + subtle 20px diagonal hatch + 1px hairline border
@@ -490,6 +554,8 @@ def redact_cad_pdf(
             pw, ph = float(rect.width), float(rect.height)
             pg = out_doc.new_page(width=pw, height=ph)
             pg.insert_image(fitz.Rect(0, 0, pw, ph), stream=buf.getvalue())
+            if max_mb is not None and float(max_mb) > 0:
+                rendered_pages_cache.append((out_rgb, pw, ph))
 
             page_stats.append({
                 "page": page_idx + 1,
@@ -513,21 +579,74 @@ def redact_cad_pdf(
         in_doc.close()
         out_doc.close()
 
+    # v0.15 AI Upload Size Guard (default <= 25 MB for Claude 32 MB / ChatGPT 50 MB limits)
+    eff_output_format = "jpeg" if str(output_format or "png").strip().lower() == "jpeg" else "png"
+    size_guard_applied = False
+    max_bytes = int(float(max_mb) * 1024 * 1024) if (max_mb is not None and float(max_mb) > 0) else 0
+    if max_bytes > 0 and dst.stat().st_size > max_bytes and rendered_pages_cache:
+        for q_try, max_dim_try, gray_try, label_fmt in (
+            (84, 0, True, "grayscale-jpeg-q84"),
+            (72, 2200, True, "grayscale-jpeg-q72-2200px"),
+            (60, 1600, True, "grayscale-jpeg-q60-1600px"),
+        ):
+            opt_doc = fitz.open()
+            try:
+                for rgb_arr, pw, ph in rendered_pages_cache:
+                    pil_img = Image.fromarray(rgb_arr)
+                    if gray_try:
+                        pil_img = pil_img.convert("L")
+                    if max_dim_try and max(pil_img.width, pil_img.height) > max_dim_try:
+                        sc = max_dim_try / float(max(pil_img.width, pil_img.height))
+                        pil_img = pil_img.resize(
+                            (max(1, int(round(pil_img.width * sc))), max(1, int(round(pil_img.height * sc)))),
+                            Image.LANCZOS,
+                        )
+                    obuf = io.BytesIO()
+                    pil_img.save(obuf, format="JPEG", quality=q_try, optimize=True)
+                    opg = opt_doc.new_page(width=pw, height=ph)
+                    opg.insert_image(fitz.Rect(0, 0, pw, ph), stream=obuf.getvalue())
+                try:
+                    opt_doc.del_xml_metadata()
+                except Exception:
+                    pass
+                opt_doc.set_metadata({})
+                opt_doc.save(str(dst), garbage=4, deflate=True, clean=True)
+            finally:
+                opt_doc.close()
+            size_guard_applied = True
+            eff_output_format = label_fmt
+            if dst.stat().st_size <= max_bytes:
+                break
+
+    out_bytes = dst.stat().st_size
     post_check = inspect_pdf_binary(dst.read_bytes())
     ocr_warning = (
         f"Detected {len(scanned_pages_detected)} scanned/low-text page(s) ({scanned_pages_detected}) but RapidOCR is not installed. "
-        'Install OCR support via `pip install "sitepulse-scrub[all]"` (or use Browser Studio Local Scan OCR) so pixel-only owner text is redacted.'
+        'Install lightweight offline OCR via `pip install "sitepulse-scrub[ocr]"` (zero PyTorch) or use Browser Studio Local Scan OCR.'
         if (scanned_pages_detected and ocr_engine is None)
+        else ""
+    )
+    free_notice = (
+        f"Free mode redacted Page 1 cleanly (unwatermarked); {pages_locked_free} additional page(s) require $19 Pass or Guard Pro ($29/mo): https://starter.sitepulsefoundry.com/#licensing"
+        if pages_locked_free > 0
         else ""
     )
     return {
         "source": str(src),
         "output": str(dst),
         "license_tier": lic.tier,
-        "preset": pol.preset,
-        "output_format": "jpeg" if str(output_format or "png").strip().lower() == "jpeg" else "png",
-        "custom_template_applied": bool(pol.cad_custom_zones),
+        "free_page1_mode": not is_pro,
+        "pages_in_source": total_source_pages,
         "pages_processed": len(page_stats),
+        "pages_locked_free_tier": pages_locked_free,
+        "free_tier_notice": free_notice,
+        "preset": pol.preset,
+        "output_format": eff_output_format,
+        "output_size_bytes": out_bytes,
+        "output_size_mb": round(out_bytes / (1024 * 1024), 3),
+        "max_mb_target": max_mb,
+        "size_guard_applied": size_guard_applied,
+        "custom_template_applied": bool(pol.cad_custom_zones),
         "scanned_pages_detected": scanned_pages_detected,
         "ocr_mode": eff_ocr_mode,
         "ocr_used": ocr_engine is not None,

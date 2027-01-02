@@ -7,7 +7,7 @@ native JSON-RPC 2.0 Model Context Protocol (MCP) stdio server.
 """
 from __future__ import annotations
 
-__version__ = "0.14.0"
+__version__ = "0.15.0"
 __brand__ = "SitePulse by INLUX"
 
 from .bcf_scrubber import (

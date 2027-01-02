@@ -79,11 +79,11 @@ def run_environment_doctor(*, license_key: str | None = None, allow_network: boo
 
     fixes: list[str] = []
     if not cad_ready:
-        fixes.append('Install CAD PDF & Photo redaction dependencies: pip install "sitepulse-scrub[cad]"')
-    if not has_rapidocr:
-        fixes.append('Optional — enable offline OCR for scanned 0-text PDFs: pip install "sitepulse-scrub[all]"')
+        fixes.append('Install CAD PDF & offline scanned-PDF OCR dependencies (~50 MB, 0 PyTorch): pip install "sitepulse-scrub[ocr]"')
+    elif not has_rapidocr:
+        fixes.append('Enable offline RapidOCR for scanned 0-text PDFs (~20 MB, 0 PyTorch): pip install "sitepulse-scrub[ocr]"')
     if not lic.allows("redact_cad"):
-        fixes.append("Pro/Team key unlocks multi-page CAD PDF redaction, photo redaction & batch-scrub: https://starter.sitepulsefoundry.com/#licensing")
+        fixes.append("Free mode includes Page 1 clean unwatermarked CAD PDF redaction + all 16 other formats; Pro/Team key unlocks multi-page CAD PDFs, photo redaction & batch-scrub: https://starter.sitepulsefoundry.com/#licensing")
 
     return {
         "ok": True,
@@ -92,15 +92,16 @@ def run_environment_doctor(*, license_key: str | None = None, allow_network: boo
         "python": sys.version.split()[0],
         "capabilities": {
             "core_17_format_engine": "READY (zero external dependencies)",
-            "cad_pdf_redactor": "READY (PyMuPDF + OpenCV + Pillow + NumPy)" if cad_ready else 'MISSING -> run: pip install "sitepulse-scrub[cad]"',
-            "scanned_pdf_ocr": "READY (RapidOCR auto-triggered on scanned sheets)" if has_rapidocr else 'OPTIONAL -> run: pip install "sitepulse-scrub[all]"',
+            "cad_pdf_redactor": "READY (PyMuPDF + OpenCV + Pillow + NumPy · Page 1 Free Unwatermarked, Pro Multi-Page)" if cad_ready else 'MISSING -> run: pip install "sitepulse-scrub[ocr]"',
+            "scanned_pdf_ocr": "READY (RapidOCR auto-triggered on scanned sheets)" if has_rapidocr else 'OPTIONAL -> run: pip install "sitepulse-scrub[ocr]"',
             "site_photo_yunet_dnn": (
                 f"READY (bundled {yunet_path.stat().st_size // 1024} KB MIT YuNet ONNX + OpenCV)"
                 if (has_yunet and photo_ready)
-                else (f"MODEL BUNDLED ({yunet_path.stat().st_size // 1024} KB), install OpenCV via pip install \"sitepulse-scrub[cad]\"" if has_yunet else "MODEL MISSING")
+                else (f"MODEL BUNDLED ({yunet_path.stat().st_size // 1024} KB), install OpenCV via pip install \"sitepulse-scrub[ocr]\"" if has_yunet else "MODEL MISSING")
             ),
-            "multilingual_pdf_cert": "READY (Native WinAnsi EU + PyMuPDF CJK TrueType subsetting)" if has_pymupdf else "READY (Zero-dep WinAnsi + ASCII fallback; install [cad] for CJK TrueType)",
-            "folder_watch_daemon": "READY (`sitepulse-scrub watch <in_dir> -o <out_dir>`)",
+            "multilingual_pdf_cert": "READY (Native WinAnsi EU + PyMuPDF CJK TrueType subsetting)" if has_pymupdf else "READY (Zero-dep WinAnsi + ASCII fallback; install [ocr] for CJK TrueType)",
+            "folder_watch_daemon": "READY (`sitepulse-scrub watch <in_dir> -o <out_dir> --redact-cad --max-mb 25`)",
+            "reversible_llm_proxy": "READY (JSON-aware SSE streaming v2, zero JSON corruption)",
         },
         "license": {
             "tier": lic.tier,
@@ -136,6 +137,7 @@ def process_watch_folder_once(
     redact_cad: bool = False,
     redact_photos: bool = False,
     ocr_mode: str = "auto",
+    max_mb: float | None = 25.0,
     allow_network: bool = False,
 ) -> dict[str, Any]:
     """Single deterministic pass over `in_dir`: scrubs new/changed supported files into `out_dir`."""
@@ -193,14 +195,25 @@ def process_watch_folder_once(
 
         try:
             action = "scrubbed"
+            extra_note = ""
             if vault_path and ext in (TEXT_EXTS | IFC_EXTS | DXF_EXTS | LANDXML_EXTS | GIS_EXTS | XODR_EXTS | CITYGML_EXTS):
                 scrub_file_with_vault(vault_path, fp, dst, policy=pol)
                 action = "vault_scrubbed"
             elif ext in PDF_EXTS and redact_cad:
                 from .cad_redactor import redact_cad_pdf
 
-                redact_cad_pdf(fp, dst, policy=pol, license_key=license_key, ocr_mode=ocr_mode, allow_network=allow_network)
-                action = "cad_pdf_redacted"
+                cad_res = redact_cad_pdf(
+                    fp,
+                    dst,
+                    policy=pol,
+                    license_key=license_key,
+                    ocr_mode=ocr_mode,
+                    allow_network=allow_network,
+                    allow_free_page1=True,
+                    max_mb=max_mb,
+                )
+                action = "cad_pdf_redacted_page1_free" if cad_res.get("free_page1_mode") else "cad_pdf_redacted"
+                extra_note = str(cad_res.get("free_tier_notice") or cad_res.get("ocr_recommendation") or "")
             elif ext in IMAGE_EXTS:
                 if redact_photos:
                     from .photo_redactor import redact_site_photo
@@ -245,12 +258,15 @@ def process_watch_folder_once(
                 continue
 
             seen[rel] = sig
-            processed.append({
+            rec_item: dict[str, Any] = {
                 "file": rel,
                 "action": action,
                 "output": str(dst),
                 "processed_at_utc": datetime.now(timezone.utc).isoformat(),
-            })
+            }
+            if extra_note:
+                rec_item["note"] = extra_note
+            processed.append(rec_item)
         except Exception as exc:
             errors.append({"file": rel, "error": f"{type(exc).__name__}: {exc}"})
 
@@ -358,10 +374,14 @@ def generate_team_starter_kit(
         "  %PY_CMD% -m venv .sitepulse_venv\r\n"
         ")\r\n"
         "set \"VENV_PY=.sitepulse_venv\\Scripts\\python.exe\"\r\n"
-        "\"%VENV_PY%\" -c \"import sitepulse_scrub\" >nul 2>nul\r\n"
+        "\"%VENV_PY%\" -c \"import sitepulse_scrub, rapidocr_onnxruntime\" >nul 2>nul\r\n"
         "if errorlevel 1 (\r\n"
-        "  echo [2/3] Installing sitepulse-scrub[cad] locally (one-time setup)...\r\n"
-        "  \"%VENV_PY%\" -m pip install --upgrade \"sitepulse-scrub[cad]\"\r\n"
+        "  echo [2/3] Installing sitepulse-scrub[ocr] locally (CAD + Offline RapidOCR, ~50MB, 0 PyTorch)...\r\n"
+        "  \"%VENV_PY%\" -m pip install --upgrade \"sitepulse-scrub[ocr]\"\r\n"
+        "  if errorlevel 1 (\r\n"
+        "    echo [WARN] RapidOCR wheel unavailable on this Python build; installing sitepulse-scrub[cad] fallback...\r\n"
+        "    \"%VENV_PY%\" -m pip install --upgrade \"sitepulse-scrub[cad]\"\r\n"
+        "  )\r\n"
         ")\r\n"
         "if not exist \"01_Raw_Drop_Here\" mkdir \"01_Raw_Drop_Here\"\r\n"
         "if not exist \"02_Clean_For_AI\" mkdir \"02_Clean_For_AI\"\r\n"
@@ -369,13 +389,12 @@ def generate_team_starter_kit(
         "echo [3/3] Running environment doctor & starting drop-folder watch...\r\n"
         "\"%VENV_PY%\" -m sitepulse_scrub doctor\r\n"
         "echo.\r\n"
-        "echo Drop CAD PDFs, DXF, IFC, LandXML, GIS, GeoPackage, LiDAR, or site photos into:\r\n"
-        "echo   %CD%\\01_Raw_Drop_Here\r\n"
-        "echo Clean 0-leak outputs appear automatically in:\r\n"
-        "echo   %CD%\\02_Clean_For_AI\r\n"
+        "echo Free mode: Page 1 CAD PDFs (unwatermarked) + all 16 BIM/GIS/LiDAR/photo formats run free.\r\n"
+        "echo Pro/Team key: unlocks unlimited multi-page CAD PDFs (set SITEPULSE_LICENSE_KEY above).\r\n"
+        "echo Drop files into: %CD%\\01_Raw_Drop_Here  -^>  AI-safe (^<=25MB) outputs in: %CD%\\02_Clean_For_AI\r\n"
         "echo Keep 99_Local_Restore_Maps_DO_NOT_UPLOAD strictly private on this machine.\r\n"
         "echo Press Ctrl+C to stop.\r\n"
-        "\"%VENV_PY%\" -m sitepulse_scrub watch \"01_Raw_Drop_Here\" -o \"02_Clean_For_AI\" --policy \"sitepulse_policy.json\" --restore-dir \"99_Local_Restore_Maps_DO_NOT_UPLOAD\" --redact-cad --ocr-mode "
+        "\"%VENV_PY%\" -m sitepulse_scrub watch \"01_Raw_Drop_Here\" -o \"02_Clean_For_AI\" --policy \"sitepulse_policy.json\" --restore-dir \"99_Local_Restore_Maps_DO_NOT_UPLOAD\" --redact-cad --max-mb 25 --ocr-mode "
         + ocr_mode
         + "\r\n"
         "pause\r\n"
@@ -387,7 +406,7 @@ def generate_team_starter_kit(
         'cd "$(dirname "$0")"\n'
         'echo "============================================================"\n'
         f'echo "  SitePulse Guard v{__version__} - Zero-Code Folder Auto-Scrubber"\n'
-        'echo "  0 Bytes Uploaded | Local Air-Gapped Privacy Engine"\n'
+        'echo "  0 Bytes Uploaded | AI-Safe <=25MB | Local OCR Engine"\n'
         'echo "============================================================"\n'
         + key_sh_line
         + 'if ! command -v python3 >/dev/null 2>&1; then\n'
@@ -398,17 +417,18 @@ def generate_team_starter_kit(
         '  echo "[1/3] Creating isolated local runtime (.sitepulse_venv)..."\n'
         '  python3 -m venv .sitepulse_venv\n'
         'fi\n'
-        'if ! .sitepulse_venv/bin/python -c "import sitepulse_scrub" >/dev/null 2>&1; then\n'
-        '  echo "[2/3] Installing sitepulse-scrub[cad] locally (one-time setup)..."\n'
-        '  .sitepulse_venv/bin/python -m pip install --upgrade "sitepulse-scrub[cad]"\n'
+        'if ! .sitepulse_venv/bin/python -c "import sitepulse_scrub, rapidocr_onnxruntime" >/dev/null 2>&1; then\n'
+        '  echo "[2/3] Installing sitepulse-scrub[ocr] locally (CAD + Offline RapidOCR, ~50MB, 0 PyTorch)..."\n'
+        '  .sitepulse_venv/bin/python -m pip install --upgrade "sitepulse-scrub[ocr]" || .sitepulse_venv/bin/python -m pip install --upgrade "sitepulse-scrub[cad]"\n'
         'fi\n'
         'mkdir -p 01_Raw_Drop_Here 02_Clean_For_AI 99_Local_Restore_Maps_DO_NOT_UPLOAD\n'
         'echo "[3/3] Running environment doctor & starting drop-folder watch..."\n'
         '.sitepulse_venv/bin/python -m sitepulse_scrub doctor\n'
         'echo ""\n'
+        'echo "Free mode: Page 1 CAD PDFs (unwatermarked) + all 16 BIM/GIS/LiDAR/photo formats run free."\n'
         'echo "Drop CAD/BIM/GIS/photo files into: $(pwd)/01_Raw_Drop_Here"\n'
-        'echo "Clean 0-leak outputs appear in:    $(pwd)/02_Clean_For_AI"\n'
-        f'exec .sitepulse_venv/bin/python -m sitepulse_scrub watch "01_Raw_Drop_Here" -o "02_Clean_For_AI" --policy "sitepulse_policy.json" --restore-dir "99_Local_Restore_Maps_DO_NOT_UPLOAD" --redact-cad --ocr-mode {ocr_mode}\n'
+        'echo "AI-safe (<=25MB) clean outputs in: $(pwd)/02_Clean_For_AI"\n'
+        f'exec .sitepulse_venv/bin/python -m sitepulse_scrub watch "01_Raw_Drop_Here" -o "02_Clean_For_AI" --policy "sitepulse_policy.json" --restore-dir "99_Local_Restore_Maps_DO_NOT_UPLOAD" --redact-cad --max-mb 25 --ocr-mode {ocr_mode}\n'
     )
 
     proxy_bat = (
