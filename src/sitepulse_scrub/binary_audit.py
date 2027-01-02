@@ -46,7 +46,7 @@ BCF_EXTS = {".bcf", ".bcfzip"}
 ARCHIVE_EXTS = {".zip"}
 DWG_EXTS = {".dwg"}
 RVT_EXTS = {".rvt", ".rfa", ".rte"}
-OFFICE_EXTS = {".docx", ".xlsx"}
+OFFICE_EXTS = {".docx", ".xlsx", ".pptx"}
 TEXT_EXTS = {".txt", ".md", ".json", ".jsonl", ".csv", ".tsv", ".yaml", ".yml", ".xml", ".log"}
 
 _PDF_TEXT_RE = re.compile(rb"\bBT\b[\x20-\x7e\r\n\t]{1,800}?\b(?:Tj|TJ)\b")
@@ -406,6 +406,15 @@ def audit_file(path: str | Path, *, policy: ScrubPolicy | None = None) -> dict[s
                 "severity": "error",
                 "message": "MP4 contains embedded GPS location metadata atom.",
             })
+        return result
+
+    if ext in OFFICE_EXTS:
+        from .office_scrubber import audit_office_bytes
+
+        result["asset_type"] = ext.lstrip(".")
+        off_findings = audit_office_bytes(raw, filename=p.name, policy=policy)
+        result["findings"] = off_findings
+        result["clean"] = len(off_findings) == 0
         return result
 
     if ext in TEXT_EXTS:

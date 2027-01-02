@@ -93,9 +93,9 @@ def run_environment_doctor(*, license_key: str | None = None, allow_network: boo
         "version": __version__,
         "python": sys.version.split()[0],
         "capabilities": {
-            "core_20_format_engine": "READY (zero external dependencies — incl. Word .docx, Excel .xlsx live-formula & CSV)",
-            "office_docx_xlsx_reversible": "READY (format-preserving .docx + live-formula-preserving .xlsx + .csv)",
-            "cad_pdf_redactor": "READY (PyMuPDF + OpenCV + Pillow + NumPy · Page 1 Free Unwatermarked, Pro Multi-Page)" if cad_ready else 'MISSING -> run: pip install "sitepulse-scrub[ocr]"',
+            "core_21_format_engine": "READY (zero external dependencies — incl. Word .docx, Excel .xlsx live-formula/tabs/charts/pivotCache, PowerPoint .pptx & CSV)",
+            "office_docx_xlsx_pptx_reversible": "READY (format-preserving .docx + live-formula/sheet-tab/chart/pivotCache .xlsx + .pptx + .csv)",
+            "cad_pdf_redactor": "READY (PyMuPDF + OpenCV + Pillow + NumPy · Hybrid Vector-Preserving + Extreme 0-Text Raster + Corner Logo Guard)" if cad_ready else 'MISSING -> run: pip install "sitepulse-scrub[ocr]"',
             "scanned_pdf_ocr": "READY (RapidOCR auto-triggered on scanned sheets)" if has_rapidocr else 'OPTIONAL -> run: pip install "sitepulse-scrub[ocr]"',
             "site_photo_yunet_dnn": (
                 f"READY (bundled {yunet_path.stat().st_size // 1024} KB MIT YuNet ONNX + OpenCV)"
@@ -138,6 +138,7 @@ def process_watch_folder_once(
     state_file: str | Path | None = None,
     license_key: str | None = None,
     redact_cad: bool = False,
+    cad_mode: str = "raster",
     redact_photos: bool = False,
     ocr_mode: str = "auto",
     max_mb: float | None = 25.0,
@@ -214,6 +215,7 @@ def process_watch_folder_once(
                     allow_network=allow_network,
                     allow_free_page1=True,
                     max_mb=max_mb,
+                    mode=cad_mode,
                 )
                 action = "cad_pdf_redacted_page1_free" if cad_res.get("free_page1_mode") else "cad_pdf_redacted"
                 extra_note = str(cad_res.get("free_tier_notice") or cad_res.get("ocr_recommendation") or "")
@@ -409,7 +411,7 @@ def generate_team_starter_kit(
         "echo Drop files into: %CD%\\01_Raw_Drop_Here  -^>  AI-safe (^<=25MB) outputs in: %CD%\\02_Clean_For_AI\r\n"
         "echo Keep 99_Local_Restore_Maps_DO_NOT_UPLOAD strictly private on this machine.\r\n"
         "echo Press Ctrl+C to stop.\r\n"
-        "\"%VENV_PY%\" -m sitepulse_scrub watch \"01_Raw_Drop_Here\" -o \"02_Clean_For_AI\" --policy \"sitepulse_policy.json\" --restore-dir \"99_Local_Restore_Maps_DO_NOT_UPLOAD\" --redact-cad --max-mb 25 --ocr-mode "
+        "\"%VENV_PY%\" -m sitepulse_scrub watch \"01_Raw_Drop_Here\" -o \"02_Clean_For_AI\" --policy \"sitepulse_policy.json\" --restore-dir \"99_Local_Restore_Maps_DO_NOT_UPLOAD\" --redact-cad --cad-mode hybrid --max-mb 25 --ocr-mode "
         + ocr_mode
         + "\r\n"
         "pause\r\n"
@@ -443,7 +445,7 @@ def generate_team_starter_kit(
         'echo "Free mode: Page 1 CAD PDFs (unwatermarked) + all 16 BIM/GIS/LiDAR/photo formats run free."\n'
         'echo "Drop CAD/BIM/GIS/photo files into: $(pwd)/01_Raw_Drop_Here"\n'
         'echo "AI-safe (<=25MB) clean outputs in: $(pwd)/02_Clean_For_AI"\n'
-        f'exec .sitepulse_venv/bin/python -m sitepulse_scrub watch "01_Raw_Drop_Here" -o "02_Clean_For_AI" --policy "sitepulse_policy.json" --restore-dir "99_Local_Restore_Maps_DO_NOT_UPLOAD" --redact-cad --max-mb 25 --ocr-mode {ocr_mode}\n'
+        f'exec .sitepulse_venv/bin/python -m sitepulse_scrub watch "01_Raw_Drop_Here" -o "02_Clean_For_AI" --policy "sitepulse_policy.json" --restore-dir "99_Local_Restore_Maps_DO_NOT_UPLOAD" --redact-cad --cad-mode hybrid --max-mb 25 --ocr-mode {ocr_mode}\n'
     )
 
     proxy_bat = (

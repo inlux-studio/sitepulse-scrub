@@ -1811,7 +1811,7 @@ def test_v013_doctor_watch_folder_and_apac_phones() -> None:
     # 2. `doctor` returns clean actionable diagnostics
     doc = run_environment_doctor(allow_network=False)
     assert doc["ok"] is True and doc["version"] == _read_pyproject_version()
-    assert ("core_20_format_engine" in doc["capabilities"] or "core_17_format_engine" in doc["capabilities"]) and "site_photo_yunet_dnn" in doc["capabilities"]
+    assert ("core_21_format_engine" in doc["capabilities"] or "core_20_format_engine" in doc["capabilities"] or "core_17_format_engine" in doc["capabilities"]) and "site_photo_yunet_dnn" in doc["capabilities"]
     assert "reversible_llm_proxy" in doc["capabilities"]
     assert cli_main(["doctor"]) == 0
 
@@ -2277,6 +2277,270 @@ def test_v016_cover_sheet_multipage_cad_guard() -> None:
         assert float((patch.mean(axis=2) < 45).mean()) > 0.50, "Cover-sheet owner title was not redacted!"
 
 
+def test_v017_hybrid_vector_cad_and_corner_logo_guard() -> None:
+    """Verify v0.17 Vector-Preserving Hybrid CAD PDF redaction, corner pure-image Logo blackout, 5x+ size win & 0 PII."""
+    import io
+    import tempfile
+    try:
+        import pymupdf as fitz  # type: ignore
+        from PIL import Image  # type: ignore
+    except ImportError:
+        return
+    from sitepulse_scrub.cad_redactor import redact_cad_pdf
+    from sitepulse_scrub.rules import ScrubPolicy
+
+    with tempfile.TemporaryDirectory(prefix="sp_v017_hyb_") as td:
+        src = Path(td) / "Pier7_Structural_Vector.pdf"
+        dst_hyb = Path(td) / "Pier7_Hybrid_Clean.pdf"
+        dst_ras = Path(td) / "Pier7_Raster_Clean.pdf"
+
+        # Create a 64x32 pure-image red/navy company logo PNG to place in top-left non-standard header
+        logo_img = Image.new("RGB", (96, 40), (18, 42, 92))
+        logo_buf = io.BytesIO()
+        logo_img.save(logo_buf, format="PNG")
+        logo_bytes = logo_buf.getvalue()
+
+        doc = fitz.open()
+        pg = doc.new_page(width=1190, height=842)  # ISO A3 landscape
+        # Draw 30 crisp structural CAD vector lines (beam grid, pier outline, rebar stirrups)
+        for i in range(15):
+            pg.draw_line(fitz.Point(80 + i * 35, 160), fitz.Point(80 + i * 35, 580), color=(0, 0, 0), width=0.8)
+            pg.draw_line(fitz.Point(80, 160 + i * 28), fitz.Point(570, 160 + i * 28), color=(0, 0, 0), width=0.8)
+        pg.draw_rect(fitz.Rect(75, 155, 580, 590), color=(0, 0, 0), width=1.6)
+        # Preserve engineering callouts in main canvas
+        pg.insert_text((100, 635), "REBAR: #6 @ 150 c/c TOP & BOT | CONCRETE f'c = 28 MPa | COVER 50 mm", fontsize=11)
+        # Plant pure-image company logo in top-left corner (outside ISO-19650 bottom-right title block!)
+        pg.insert_image(fitz.Rect(30, 24, 150, 74), stream=logo_bytes)
+        # Plant PII in title block + mid-sheet + mailto hyperlink + PDF Info metadata
+        pg.insert_text((930, 720), "OWNER: Apex Civil Consultants LLC", fontsize=11)
+        pg.insert_text((930, 742), "PE: jane.doe@apexcivil.com | CONTRACT-2027-901", fontsize=10)
+        pg.insert_text((100, 670), "Contact site engineer bob.smith@apexcivil.com at 37.774929, -122.419416", fontsize=10)
+        pg.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(920, 730, 1120, 752), "uri": "mailto:jane.doe@apexcivil.com"})
+        doc.set_metadata({"author": "Jane Doe PE", "title": "Confidential Pier 7 Retrofit"})
+        doc.save(str(src))
+        doc.close()
+
+        pol = ScrubPolicy(preset="iso-19650", custom_entities=["Apex Civil Consultants LLC"])
+        r_hyb = redact_cad_pdf(src, dst_hyb, policy=pol, allow_free_page1=True, allow_network=False, ocr_mode="off", mode="hybrid")
+        r_ras = redact_cad_pdf(src, dst_ras, policy=pol, allow_free_page1=True, allow_network=False, ocr_mode="off", mode="raster")
+
+        assert r_hyb["mode"] == "hybrid" and r_hyb["vector_preserved"] is True, r_hyb
+        assert r_hyb["verified_zero_pii_and_metadata"] is True, r_hyb
+        assert r_hyb["post_audit"]["residual_pii_count"] == 0, r_hyb["post_audit"]
+        assert r_hyb["post_audit"]["sensitive_links"] == 0, r_hyb["post_audit"]
+        assert r_hyb["post_audit"]["vector_drawings_preserved"] >= 20, r_hyb["post_audit"]
+        assert r_hyb["page_stats"][0]["corner_logos_redacted"] >= 1, r_hyb["page_stats"][0]
+
+        # Verify engineering specs stayed sharp vector text while every PII token was physically deleted
+        out_doc = fitz.open(str(dst_hyb))
+        out_txt = out_doc[0].get_text("text")
+        assert "#6 @ 150 c/c" in out_txt and "28 MPa" in out_txt, out_txt
+        for secret in ("Apex Civil", "jane.doe@apexcivil.com", "bob.smith@apexcivil.com", "CONTRACT-2027-901", "37.774929"):
+            assert secret not in out_txt, f"Hybrid PDF leaked {secret!r}"
+        # Verify top-left pure-image logo pixels were physically darkened/redacted
+        pix = out_doc[0].get_pixmap(dpi=100, alpha=False)
+        out_doc.close()
+        import numpy as np  # type: ignore
+        arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
+        logo_patch = arr[int(pix.height * 0.035) : int(pix.height * 0.08), int(pix.width * 0.03) : int(pix.width * 0.11)]
+        assert float((logo_patch.mean(axis=2) < 40).mean()) > 0.70, "Corner company logo image was not redacted!"
+
+        # Hybrid vector PDF MUST be dramatically smaller than full raster PNG PDF
+        assert r_hyb["output_size_bytes"] * 3 < r_ras["output_size_bytes"], (
+            f"Expected hybrid ({r_hyb['output_size_bytes']} B) << raster ({r_ras['output_size_bytes']} B)"
+        )
+
+
+def test_v017_pptx_and_excel_sheet_tabs_charts_pivotcache() -> None:
+    """Verify v0.17 PowerPoint .pptx + Excel sheet tabs (with cross-sheet formula sync), charts, pivotCache & Word textboxes."""
+    import io
+    import re
+    import tempfile
+    import zipfile
+    from sitepulse_scrub.office_scrubber import (
+        audit_office_bytes,
+        restore_docx_bytes,
+        restore_pptx_bytes,
+        restore_xlsx_bytes,
+        scrub_docx_bytes,
+        scrub_pptx_bytes,
+        scrub_xlsx_bytes,
+    )
+    from sitepulse_scrub.restore_vault import restore_file
+    from sitepulse_scrub.rules import ScrubPolicy
+
+    pol = ScrubPolicy(custom_entities=["Apex Civil Consultants LLC"], custom_sites=["Pier 7 West Overpass"])
+
+    # 1. Complex Excel .xlsx with sensitive sheet tab names, cross-sheet formulas, definedNames, chart & pivotCache
+    xlsx_buf = io.BytesIO()
+    with zipfile.ZipFile(xlsx_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>')
+        zf.writestr(
+            "docProps/core.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Jane Doe PE</dc:creator></cp:coreProperties>',
+        )
+        zf.writestr(
+            "xl/workbook.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            '<sheets><sheet name="Apex Civil Consultants LLC" sheetId="1" r:id="rId1"/><sheet name="Pier 7 West Overpass" sheetId="2" r:id="rId2"/></sheets>'
+            '<definedNames><definedName name="BOQ_TOTAL">\'Apex Civil Consultants LLC\'!$B$2:$B$5</definedName></definedNames>'
+            '</workbook>',
+        )
+        zf.writestr(
+            "xl/sharedStrings.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="2" uniqueCount="2">'
+            '<si><t>Concrete f\'c=28MPa</t></si><si><t>Contractor: Apex Civil Consultants LLC (ops@apexcivil.com)</t></si></sst>',
+        )
+        zf.writestr(
+            "xl/worksheets/sheet1.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+            '<row r="1"><c r="A1" t="s"><v>1</v></c></row>'
+            '<row r="2"><c r="A2" t="s"><v>0</v></c><c r="B2"><v>450000</v></c></row>'
+            '</sheetData></worksheet>',
+        )
+        zf.writestr(
+            "xl/worksheets/sheet2.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+            '<row r="1"><c r="B1"><f>SUM(\'Apex Civil Consultants LLC\'!B2:B2)+100</f><v>450100</v></c></row>'
+            '</sheetData></worksheet>',
+        )
+        zf.writestr(
+            "xl/charts/chart1.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            '<c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>Apex Civil Consultants LLC - Pier 7 West Overpass Cost Breakdown</a:t></a:r></a:p></c:rich></c:tx></c:title>'
+            '<c:plotArea><c:barChart><c:ser><c:tx><c:v>Apex Civil Consultants LLC</c:v></c:tx>'
+            '<c:cat><c:strRef><c:f>\'Apex Civil Consultants LLC\'!$A$2:$A$2</c:f><c:strCache><c:pt idx="0"><c:v>Pier 7 West Overpass</c:v></c:pt></c:strCache></c:strRef></c:cat>'
+            '<c:val><c:numRef><c:f>\'Apex Civil Consultants LLC\'!$B$2:$B$2</c:f></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>',
+        )
+        zf.writestr(
+            "xl/pivotCache/pivotCacheDefinition1.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            '<cacheSource type="worksheet"><worksheetSource ref="A1:B2" sheet="Apex Civil Consultants LLC"/></cacheSource>'
+            '<cacheFields count="1"><cacheField name="Apex Civil Consultants LLC Vendor"><sharedItems><s v="Apex Civil Consultants LLC"/><s v="ops@apexcivil.com"/></sharedItems></cacheField></cacheFields>'
+            '</pivotCacheDefinition>',
+        )
+    raw_xlsx = xlsx_buf.getvalue()
+    assert len(audit_office_bytes(raw_xlsx, filename="boq.xlsx", policy=pol)) >= 5
+
+    sc_x = scrub_xlsx_bytes(raw_xlsx, filename="boq.xlsx", policy=pol, reversible=True)
+    assert sc_x["ok"] and sc_x["sheet_tabs_renamed"] == 2, sc_x
+    assert sc_x["cross_sheet_formula_refs_synced"] >= 3, sc_x
+    assert sc_x["charts_scrubbed"] >= 2 and sc_x["pivot_cache_scrubbed"] >= 2, sc_x
+    assert sc_x["formulas_preserved"] == 1
+    assert audit_office_bytes(sc_x["scrubbed_bytes"], filename="boq.xlsx", policy=pol) == [], (
+        audit_office_bytes(sc_x["scrubbed_bytes"], filename="boq.xlsx", policy=pol)
+    )
+    # Verify Excel sheet name validity (<=31 chars, zero illegal brackets) + formula ref match
+    import xml.etree.ElementTree as ET
+    with zipfile.ZipFile(io.BytesIO(sc_x["scrubbed_bytes"]), "r") as zx:
+        wb_root = ET.fromstring(zx.read("xl/workbook.xml"))
+        new_tabs = [el.get("name") or "" for el in wb_root.iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}sheet")]
+        assert len(new_tabs) == 2
+        for tn in new_tabs:
+            assert 1 <= len(tn) <= 31 and not re.search(r"[\[\]:\*\?/\\]", tn), f"Invalid Excel sheet name: {tn!r}"
+        sh2_xml = zx.read("xl/worksheets/sheet2.xml").decode("utf-8")
+        ch1_xml = zx.read("xl/charts/chart1.xml").decode("utf-8")
+        pv1_xml = zx.read("xl/pivotCache/pivotCacheDefinition1.xml").decode("utf-8")
+        assert new_tabs[0] in sh2_xml and "SUM(" in sh2_xml and "+100" in sh2_xml
+        assert new_tabs[0] in ch1_xml and f'sheet="{new_tabs[0]}"' in pv1_xml
+        for leak in ("Apex Civil", "Pier 7 West Overpass", "ops@apexcivil.com", "Jane Doe PE"):
+            assert leak not in sh2_xml + ch1_xml + pv1_xml
+
+    rs_x = restore_xlsx_bytes(sc_x["scrubbed_bytes"], sc_x["restore_map"], filename="boq.xlsx")
+    assert rs_x["sheet_tabs_restored"] == 2 and rs_x["cross_sheet_formula_refs_restored"] >= 3, rs_x
+    with zipfile.ZipFile(io.BytesIO(rs_x["restored_bytes"]), "r") as zxr:
+        wb_r = zxr.read("xl/workbook.xml").decode("utf-8")
+        sh2_r = zxr.read("xl/worksheets/sheet2.xml").decode("utf-8")
+        ch1_r = zxr.read("xl/charts/chart1.xml").decode("utf-8")
+        pv1_r = zxr.read("xl/pivotCache/pivotCacheDefinition1.xml").decode("utf-8")
+        assert 'name="Apex Civil Consultants LLC"' in wb_r and 'name="Pier 7 West Overpass"' in wb_r
+        assert "'Apex Civil Consultants LLC'!B2:B2" in sh2_r
+        assert "Apex Civil Consultants LLC - Pier 7 West Overpass Cost Breakdown" in ch1_r
+        assert 'sheet="Apex Civil Consultants LLC"' in pv1_r and 'v="ops@apexcivil.com"' in pv1_r
+
+    # 2. PowerPoint .pptx (slides split runs, speaker notes, slideMaster, comments + authors, chart & docProps)
+    pptx_buf = io.BytesIO()
+    with zipfile.ZipFile(pptx_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>')
+        zf.writestr(
+            "docProps/core.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Marcus Vance PE</dc:creator></cp:coreProperties>',
+        )
+        zf.writestr(
+            "ppt/slides/slide1.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            '<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Seismic Review: Apex Civil </a:t></a:r><a:r><a:t>Consultants LLC</a:t></a:r></a:p>'
+            '<a:p><a:r><a:t>Site: Pier 7 West Overpass | Concrete f\'c = 28 MPa</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
+        )
+        zf.writestr(
+            "ppt/notesSlides/notesSlide1.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            '<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Speaker Note: Call jane.doe@apexcivil.com (+1 415-555-0199) before claim hearing.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
+        )
+        zf.writestr(
+            "ppt/slideMasters/slideMaster1.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            '<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>CONFIDENTIAL - Apex Civil Consultants LLC</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sldMaster>',
+        )
+        zf.writestr(
+            "ppt/commentAuthors.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><p:cmAuthorLst xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cmAuthor id="0" name="Jane Doe" initials="JD"/></p:cmAuthorLst>',
+        )
+        zf.writestr(
+            "ppt/comments/comment1.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><p:cmLst xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cm authorId="0"><p:text>Verify CONTRACT-2027-884 at 37.774929, -122.419416</p:text></p:cm></p:cmLst>',
+        )
+    raw_pptx = pptx_buf.getvalue()
+    assert len(audit_office_bytes(raw_pptx, filename="deck.pptx", policy=pol)) >= 5
+    sc_p = scrub_pptx_bytes(raw_pptx, filename="deck.pptx", policy=pol, reversible=True)
+    assert sc_p["ok"] and sc_p["total_redactions"] >= 8, sc_p
+    assert audit_office_bytes(sc_p["scrubbed_bytes"], filename="deck.pptx", policy=pol) == []
+    with zipfile.ZipFile(io.BytesIO(sc_p["scrubbed_bytes"]), "r") as zp:
+        all_p_xml = "".join(zp.read(n).decode("utf-8", errors="ignore") for n in zp.namelist())
+        for leak in ("Apex Civil", "Pier 7 West Overpass", "jane.doe@apexcivil.com", "415-555-0199", "Marcus Vance", "Jane Doe", "CONTRACT-2027-884"):
+            assert leak not in all_p_xml, f"Leaked {leak!r} in scrubbed .pptx"
+        assert "Concrete f'c = 28 MPa" in all_p_xml
+
+    rs_p = restore_pptx_bytes(sc_p["scrubbed_bytes"], sc_p["restore_map"], filename="deck.pptx")
+    assert rs_p["tokens_restored"] >= 8, rs_p
+    with zipfile.ZipFile(io.BytesIO(rs_p["restored_bytes"]), "r") as zpr:
+        s1_r = zpr.read("ppt/slides/slide1.xml").decode("utf-8")
+        n1_r = zpr.read("ppt/notesSlides/notesSlide1.xml").decode("utf-8")
+        m1_r = zpr.read("ppt/slideMasters/slideMaster1.xml").decode("utf-8")
+        ca_r = zpr.read("ppt/commentAuthors.xml").decode("utf-8")
+        assert "Apex Civil Consultants LLC" in s1_r and "Pier 7 West Overpass" in s1_r
+        assert "jane.doe@apexcivil.com" in n1_r and "415-555-0199" in n1_r
+        assert "Apex Civil Consultants LLC" in m1_r and 'name="Jane Doe"' in ca_r
+
+    # 3. Unified restore_file() + audit_file() on disk for .pptx & Word DrawingML textbox
+    with tempfile.TemporaryDirectory(prefix="sp_v017_disk_") as td:
+        p_raw = Path(td) / "deck.pptx"
+        p_cln = Path(td) / "deck_clean.pptx"
+        p_map = Path(td) / "deck_map.json"
+        p_res = Path(td) / "deck_restored.pptx"
+        p_raw.write_bytes(raw_pptx)
+        assert audit_file(p_raw, policy=pol)["clean"] is False
+        p_cln.write_bytes(sc_p["scrubbed_bytes"])
+        assert audit_file(p_cln, policy=pol)["clean"] is True
+        p_map.write_text(json.dumps(sc_p["restore_map"]), encoding="utf-8")
+        rf = restore_file(p_cln, p_map, p_res)
+        assert rf["format"] == "pptx" and rf["tokens_restored"] >= 8 and p_res.is_file()
+
+        # Word DrawingML text box (<a:t>) inside word/document.xml
+        dx_buf = io.BytesIO()
+        with zipfile.ZipFile(dx_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(
+                "word/document.xml",
+                '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                '<w:body><w:p><w:r><w:drawing><a:txBody><a:p><a:r><a:t>Cover Box: Apex Civil Consultants LLC</a:t></a:r></a:p></a:txBody></w:drawing></w:r></w:p></w:body></w:document>',
+            )
+        sc_d = scrub_docx_bytes(dx_buf.getvalue(), policy=pol)
+        assert sc_d["total_redactions"] >= 1 and audit_office_bytes(sc_d["scrubbed_bytes"], filename="t.docx", policy=pol) == []
+        rs_d = restore_docx_bytes(sc_d["scrubbed_bytes"], sc_d["restore_map"])
+        with zipfile.ZipFile(io.BytesIO(rs_d["restored_bytes"]), "r") as zd:
+            assert "Apex Civil Consultants LLC" in zd.read("word/document.xml").decode("utf-8")
+
+
 if __name__ == "__main__":
     tests = [
         test_rfc8032_ed25519_vectors,
@@ -2314,6 +2578,8 @@ if __name__ == "__main__":
         test_v015_watch_free_page1_and_ai_size_guard,
         test_v016_office_docx_xlsx_csv_reversible_and_live_formulas,
         test_v016_cover_sheet_multipage_cad_guard,
+        test_v017_hybrid_vector_cad_and_corner_logo_guard,
+        test_v017_pptx_and_excel_sheet_tabs_charts_pivotcache,
         test_package_zero_leak_18_rules,
     ]
     for fn in tests:

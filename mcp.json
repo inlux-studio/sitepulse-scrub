@@ -1,14 +1,14 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.sitepulsefoundry.starter/sitepulse-guard-eval",
-  "description": "17-format AEC/AV/3D-City AI privacy, Project Vault, PDF Cert & Eval MCP by INLUX.",
-  "version": "5.2.0",
+  "description": "21-format AEC/Office/AV/3D-City AI privacy (Vector Hybrid CAD + Word/Excel/PPTX + Chrome Extension), Vault, Cert & Eval MCP by INLUX.",
+  "version": "7.0.0",
   "websiteUrl": "https://starter.sitepulsefoundry.com/",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "sitepulse-scrub",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

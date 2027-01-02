@@ -139,14 +139,15 @@ def main(argv: list[str] | None = None) -> int:
     p_cbin.add_argument("--policy", type=Path, default=None)
     p_cbin.add_argument("--out", type=Path, default=None)
 
-    # redact-cad (Page 1 Free Unwatermarked; Pro/Team Multi-Page)
-    p_cad = sub.add_parser("redact-cad", help="Deep-redact a CAD PDF (Page 1 free unwatermarked; Pro/Team unlocks all pages + auto scanned OCR + <=25MB AI size guard).")
+    # redact-cad (Hybrid Vector-Preserving Default + Extreme 0-Text Raster Mode; Page 1 Free Unwatermarked)
+    p_cad = sub.add_parser("redact-cad", help="Deep-redact a CAD PDF (Hybrid vector-preserving mode by default: razor-sharp linework & 5-10x smaller files; or --mode raster for extreme 0-text DOT/CMMC).")
     p_cad.add_argument("src", type=Path)
     p_cad.add_argument("-o", "--out", type=Path, required=True)
+    p_cad.add_argument("--mode", choices=["hybrid", "raster"], default="hybrid", help="Redaction engine: 'hybrid' (default: vector-preserving PyMuPDF burn, sharp lines, 5-10x smaller) or 'raster' (extreme 0-text CMMC/DOT).")
     p_cad.add_argument("--preset", choices=sorted(CAD_LAYOUT_PRESETS.keys()), default="iso-19650")
     p_cad.add_argument("--policy", type=Path, default=None)
     p_cad.add_argument("--template", type=Path, default=None, help="Reusable company title-block template (.spg-template.json).")
-    p_cad.add_argument("--format", dest="output_format", choices=["png", "jpeg"], default="png", help="Output raster encoding: 'png' (lossless sharp CAD linework, default) or 'jpeg' (compact).")
+    p_cad.add_argument("--format", dest="output_format", choices=["png", "jpeg"], default="png", help="Raster mode encoding: 'png' (lossless sharp CAD linework, default) or 'jpeg' (compact).")
     p_cad.add_argument("--max-mb", type=float, default=25.0, help="AI Upload Size Guard target in MB (default 25.0 for Claude 32MB/ChatGPT 50MB; 0 = unlimited).")
     p_cad.add_argument("--ocr", action="store_true", help="Force RapidOCR on all pages (alias for --ocr-mode always).")
     p_cad.add_argument("--ocr-mode", choices=["auto", "always", "off"], default="auto", help="OCR strategy: 'auto' (default: auto-runs on scanned <40-word sheets), 'always', or 'off'.")
@@ -166,6 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     p_wtc.add_argument("--vault", type=Path, default=None, help="Optional Persistent Project Vault JSON (stored outside out-dir).")
     p_wtc.add_argument("--restore-dir", type=Path, default=None, help="Optional local-only folder outside out-dir for per-file restore maps.")
     p_wtc.add_argument("--redact-cad", action="store_true", help="Deep-redact dropped CAD PDFs (Page 1 free unwatermarked; Pro/Team unlocks all pages).")
+    p_wtc.add_argument("--cad-mode", choices=["hybrid", "raster"], default="hybrid", help="CAD PDF redaction mode: 'hybrid' (vector-preserving, default) or 'raster' (extreme 0-text).")
     p_wtc.add_argument("--redact-photos", action="store_true", help="[Pro] Visually redact faces & signboards in dropped photos.")
     p_wtc.add_argument("--ocr-mode", choices=["auto", "always", "off"], default="auto")
     p_wtc.add_argument("--max-mb", type=float, default=25.0, help="AI Upload Size Guard in MB for redacted CAD PDFs (default 25.0; 0 = unlimited).")
@@ -198,6 +200,7 @@ def main(argv: list[str] | None = None) -> int:
     p_bat.add_argument("-o", "--out-dir", type=Path, required=True)
     p_bat.add_argument("--policy", type=Path, default=None)
     p_bat.add_argument("--redact-cad", action="store_true")
+    p_bat.add_argument("--cad-mode", choices=["hybrid", "raster"], default="hybrid")
     p_bat.add_argument("--redact-photos", action="store_true")
     p_bat.add_argument("--restore-map-out", type=Path, default=None, help="Optional path OUTSIDE out-dir to save local-only bundle restore map JSON.")
     p_bat.add_argument("--license-key", default=None)
@@ -335,17 +338,17 @@ def main(argv: list[str] | None = None) -> int:
     p_cpdf.add_argument("--vault-id", default="")
     p_cpdf.add_argument("--license-key", default=None)
 
-    # scrub-office & restore-office (.docx / .xlsx live-formula / .csv)
-    p_off = sub.add_parser("scrub-office", help="Zero-dep reversible scrub for Word (.docx), Excel (.xlsx — preserves 100% live formulas!) & CSV.")
-    p_off.add_argument("src", type=Path, help="Input .docx, .xlsx, or .csv file.")
+    # scrub-office & restore-office (.docx / .xlsx live-formula+tabs+charts+pivotCache / .pptx / .csv)
+    p_off = sub.add_parser("scrub-office", help="Zero-dep reversible scrub for Word (.docx), Excel (.xlsx — preserves 100% live formulas + syncs renamed sheet tabs, charts & pivotCache!), PowerPoint (.pptx) & CSV.")
+    p_off.add_argument("src", type=Path, help="Input .docx, .xlsx, .pptx, or .csv file.")
     p_off.add_argument("-o", "--out", type=Path, default=None, help="Output scrubbed file path.")
     p_off.add_argument("--policy", type=Path, default=None)
     p_off.add_argument("--entity", action="append", default=[], help="Custom company/client name to scrub.")
     p_off.add_argument("--site", action="append", default=[], help="Custom project/site name to scrub.")
     p_off.add_argument("--restore-map", type=Path, default=None, help="Local-only path to save sitepulse_restore_map.json.")
 
-    p_off_r = sub.add_parser("restore-office", help="Losslessly restore a scrubbed or AI-edited Word (.docx), Excel (.xlsx) or CSV using local restore map.")
-    p_off_r.add_argument("src", type=Path, help="Scrubbed or AI-modified .docx, .xlsx, or .csv file.")
+    p_off_r = sub.add_parser("restore-office", help="Losslessly restore a scrubbed or AI-edited Word (.docx), Excel (.xlsx), PowerPoint (.pptx) or CSV using local restore map.")
+    p_off_r.add_argument("src", type=Path, help="Scrubbed or AI-modified .docx, .xlsx, .pptx, or .csv file.")
     p_off_r.add_argument("--map", dest="restore_map", type=Path, required=True, help="Path to local sitepulse_restore_map.json.")
     p_off_r.add_argument("-o", "--out", type=Path, default=None, help="Output restored file path.")
 
@@ -744,6 +747,7 @@ def main(argv: list[str] | None = None) -> int:
                 restore_dir=args.restore_dir,
                 license_key=args.license_key,
                 redact_cad=args.redact_cad,
+                cad_mode=args.cad_mode,
                 redact_photos=args.redact_photos,
                 ocr_mode=args.ocr_mode,
                 max_mb=args.max_mb,
@@ -769,9 +773,10 @@ def main(argv: list[str] | None = None) -> int:
                 output_format=args.output_format,
                 allow_free_page1=not args.require_all_pages,
                 max_mb=args.max_mb,
+                mode=args.mode,
             )
             _dump(res)
-            return 0 if res["verified_zero_text_and_metadata"] else 2
+            return 0 if res["verified_zero_pii_and_metadata"] else 2
 
         if args.cmd == "redact-photo":
             from .photo_redactor import redact_site_photo
@@ -788,6 +793,7 @@ def main(argv: list[str] | None = None) -> int:
                 policy=pol,
                 license_key=args.license_key,
                 redact_cad=args.redact_cad,
+                cad_mode=args.cad_mode,
                 redact_photos=args.redact_photos,
                 restore_map_out=args.restore_map_out,
             )

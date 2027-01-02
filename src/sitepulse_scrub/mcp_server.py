@@ -274,23 +274,26 @@ MCP_TOOLS: list[dict[str, Any]] = [
     {
         "name": "redact_cad_pdf",
         "description": (
-            "SitePulse Guard Pro ($29/mo) local CAD drawing deep redactor. Blackouts ISO-19650 / ANSI-US / APAC-Metric "
-            "title blocks, detects protruding red/blue PE seals, captures vector text PII, and rebuilds a 0-metadata, "
-            "0-text-layer raster PDF locally."
+            "SitePulse Guard Pro ($29/mo) local CAD drawing deep redactor. Supports Vector-Preserving Hybrid mode "
+            "(default: razor-sharp vector linework & 5-10x smaller files via PyMuPDF physical redaction + corner logo guard) "
+            "or Extreme 0-Text Raster mode (for air-gapped CMMC/DOT mandates). Auto-blackouts ISO-19650 / ANSI-US / APAC-Metric "
+            "title blocks, protruding red/blue & monochrome PE seals, 90-deg plot stamps, cover sheets & vector/OCR PII."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "src_pdf": {"type": "string"},
                 "dst_pdf": {"type": "string"},
+                "mode": {"type": "string", "enum": ["hybrid", "raster"], "default": "hybrid"},
                 "preset": {"type": "string", "enum": sorted(CAD_LAYOUT_PRESETS.keys()), "default": "iso-19650"},
                 "policy_path": {"type": "string"},
+                "template_path": {"type": "string"},
                 "license_key": {"type": "string", "description": "Optional SPG- or Polar license key (defaults to SITEPULSE_LICENSE_KEY env)."},
             },
             "required": ["src_pdf", "dst_pdf"],
             "additionalProperties": False,
         },
-        "annotations": {"title": "Deep-Redact CAD PDF Drawing (Pro)", "readOnlyHint": False, "idempotentHint": True, "openWorldHint": False},
+        "annotations": {"title": "Deep-Redact CAD PDF Drawing (Hybrid Vector / 0-Text Raster)", "readOnlyHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "redact_site_photo",
@@ -569,14 +572,14 @@ MCP_TOOLS: list[dict[str, Any]] = [
     {
         "name": "scrub_office_document",
         "description": (
-            "Zero-dependency reversible privacy scrubber for Word (.docx RFIs/specs/reports), Excel (.xlsx BOQs/takeoffs "
-            "— preserves 100% of live Excel formulas!) & CSV. Strips author/company docProps, handles Word split runs, "
-            "and emits a strictly local restore map for 1-click restoration after AI edits."
+            "Zero-dependency reversible privacy scrubber for Word (.docx RFIs/specs/textboxes/charts), Excel (.xlsx BOQs/takeoffs "
+            "— preserves 100% live formulas + syncs renamed sheet tabs, charts & pivotCache!), PowerPoint (.pptx slides/notes/masters/comments) & CSV. "
+            "Emits a strictly local restore map for 1-click restoration after AI edits."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "src_path": {"type": "string", "description": "Local .docx, .xlsx, or .csv path."},
+                "src_path": {"type": "string", "description": "Local .docx, .xlsx, .pptx, or .csv path."},
                 "dst_path": {"type": "string", "description": "Output scrubbed file path."},
                 "restore_map_path": {"type": "string", "description": "Optional local-only path for sitepulse_restore_map.json."},
                 "custom_entities": {"type": "array", "items": {"type": "string"}},
@@ -585,24 +588,24 @@ MCP_TOOLS: list[dict[str, Any]] = [
             },
             "required": ["src_path"],
         },
-        "annotations": {"title": "Scrub Word .docx, Excel .xlsx (Live Formulas) & CSV", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+        "annotations": {"title": "Scrub Word .docx, Excel .xlsx (Live Formulas+Tabs), PowerPoint .pptx & CSV", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
         "name": "restore_office_document",
         "description": (
-            "Losslessly restore a scrubbed or AI-modified Word (.docx), Excel (.xlsx — preserves 100% of live formulas) "
-            "or CSV back to real client/firm/project names using a local sitepulse_restore_map.json."
+            "Losslessly restore a scrubbed or AI-modified Word (.docx), Excel (.xlsx — preserves 100% live formulas & restores sheet tab names), "
+            "PowerPoint (.pptx) or CSV back to real client/firm/project names using a local sitepulse_restore_map.json."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "src_path": {"type": "string", "description": "Scrubbed or AI-edited .docx, .xlsx, or .csv path."},
+                "src_path": {"type": "string", "description": "Scrubbed or AI-edited .docx, .xlsx, .pptx, or .csv path."},
                 "dst_path": {"type": "string", "description": "Output restored file path."},
                 "restore_map_path": {"type": "string", "description": "Local path to sitepulse_restore_map.json."},
             },
             "required": ["src_path", "restore_map_path"],
         },
-        "annotations": {"title": "Restore AI-Edited Word .docx / Excel .xlsx / CSV", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+        "annotations": {"title": "Restore AI-Edited Word .docx / Excel .xlsx / PowerPoint .pptx / CSV", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
 ]
 
@@ -1088,8 +1091,10 @@ class SitePulseMCPHandler:
                     args["src_pdf"],
                     args["dst_pdf"],
                     policy=pol,
+                    template_path=args.get("template_path"),
                     license_key=args.get("license_key"),
                     allow_network=False,
+                    mode=str(args.get("mode") or "hybrid"),
                 )
                 return self._wrap(res)
 

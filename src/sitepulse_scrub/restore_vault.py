@@ -1601,11 +1601,13 @@ def restore_file(
         dst.write_bytes(res["restored_bytes"])
         out = dict(res)
         out.pop("restored_bytes", None)
-    elif ext in {".docx", ".xlsx"} or rmap.get("format") in {"docx", "xlsx"}:
-        from .office_scrubber import restore_docx_bytes, restore_xlsx_bytes
+    elif ext in {".docx", ".xlsx", ".pptx"} or rmap.get("format") in {"docx", "xlsx", "pptx"}:
+        from .office_scrubber import restore_docx_bytes, restore_pptx_bytes, restore_xlsx_bytes
         fmap = (rmap.get("files") or {}).get(src.name) or rmap
         if ext == ".docx" or rmap.get("format") == "docx":
             res = restore_docx_bytes(raw_bytes, fmap, filename=src.name)
+        elif ext == ".pptx" or rmap.get("format") == "pptx":
+            res = restore_pptx_bytes(raw_bytes, fmap, filename=src.name)
         else:
             res = restore_xlsx_bytes(raw_bytes, fmap, filename=src.name)
         dst.write_bytes(res["restored_bytes"])

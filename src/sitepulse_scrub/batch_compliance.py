@@ -238,6 +238,7 @@ def batch_scrub_directory(
     license_key: str | None = None,
     allow_network: bool = True,
     redact_cad: bool = False,
+    cad_mode: str = "raster",
     redact_photos: bool = False,
     emit_sarif: bool = True,
     emit_certificate: bool = True,
@@ -375,10 +376,12 @@ def batch_scrub_directory(
                 bundle_files_map[rel_posix] = info["restore_map"]
             processed.append({"file": str(rel), "action": "scrub_shapefile_gis", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
         elif ext in OFFICE_EXTS:
-            from .office_scrubber import scrub_docx_bytes, scrub_xlsx_bytes
+            from .office_scrubber import scrub_docx_bytes, scrub_pptx_bytes, scrub_xlsx_bytes
             raw_b = fp.read_bytes()
             if ext == ".docx":
                 info = scrub_docx_bytes(raw_b, filename=rel_posix, policy=pol, reversible=use_vault, token_table=shared_table)
+            elif ext == ".pptx":
+                info = scrub_pptx_bytes(raw_b, filename=rel_posix, policy=pol, reversible=use_vault, token_table=shared_table)
             else:
                 info = scrub_xlsx_bytes(raw_b, filename=rel_posix, policy=pol, reversible=use_vault, token_table=shared_table)
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -400,8 +403,8 @@ def batch_scrub_directory(
             if redact_cad:
                 from .cad_redactor import redact_cad_pdf
 
-                info = redact_cad_pdf(fp, dst, policy=pol, license_key=license_key, allow_network=allow_network)
-                processed.append({"file": str(rel), "action": "redact_cad_pdf", "ok": info["verified_zero_text_and_metadata"]})
+                info = redact_cad_pdf(fp, dst, policy=pol, license_key=license_key, allow_network=allow_network, mode=cad_mode)
+                processed.append({"file": str(rel), "action": f"redact_cad_pdf_{cad_mode}", "ok": info["verified_zero_pii_and_metadata"]})
             else:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_bytes(fp.read_bytes())
