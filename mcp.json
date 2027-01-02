@@ -1,14 +1,14 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.sitepulsefoundry.starter/sitepulse-guard-eval",
-  "description": "AEC/Civil AI privacy scrubber & Reversible Restore Vault (CAD PDFs with 90-deg plot stamps & monochrome PE seals, AutoCAD DXF, IFC/Revit BIM, LandXML, Civil GIS GeoJSON/KML/KMZ, binary DWG/RVT audit, EXIF/GPS, PII), forensic leak gate & Civil VLM eval MCP by SitePulse by INLUX.",
-  "version": "4.1.0",
+  "description": "AEC/Civil AI privacy scrubber, Reversible Restore Vault & local LLM Proxy (CAD PDF, ESRI Shapefile, buildingSMART BCF, DXF, IFC, LandXML, GeoJSON/KML/KMZ, DWG/RVT audit, EXIF/GPS) MCP by SitePulse by INLUX.",
+  "version": "4.2.0",
   "websiteUrl": "https://starter.sitepulsefoundry.com/",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "sitepulse-scrub",
-      "version": "0.6.0",
+      "version": "0.7.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

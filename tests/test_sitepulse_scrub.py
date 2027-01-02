@@ -201,7 +201,7 @@ def test_eval_demo_and_mcp_stdio_subprocess() -> None:
     from sitepulse_scrub import __version__ as pkg_ver
     assert resps[0]["result"]["serverInfo"]["name"] == "sitepulse-guard-eval-mcp"
     assert resps[0]["result"]["serverInfo"]["version"] == pkg_ver
-    assert len(resps[1]["result"]["tools"]) == 14
+    assert len(resps[1]["result"]["tools"]) == 16
     assert resps[2]["result"]["structuredContent"]["verified_clean"] is True
     assert resps[3]["result"]["structuredContent"]["oracle_reference_score"] == 1.0
     # Unlicensed Pro call must return PRO_LICENSE_REQUIRED
@@ -722,6 +722,281 @@ def test_kmz_native_and_reversible_restore_vault_all_formats() -> None:
         assert p_out.is_file()
 
 
+def _make_sample_shapefile_zip_bytes() -> bytes:
+    """Build a spec-compliant binary ESRI Shapefile ZIP (.shp PolyLine + .dbf + .prj)."""
+    import io
+    import struct
+    import zipfile
+
+    # PolyLine (type 3) with 1 part and 2 vertices in San Francisco WGS84
+    pts = [(-122.420000, 37.770000), (-122.415000, 37.775000)]
+    xmin, ymin = min(p[0] for p in pts), min(p[1] for p in pts)
+    xmax, ymax = max(p[0] for p in pts), max(p[1] for p in pts)
+    rec_content = (
+        struct.pack("<iddddii", 3, xmin, ymin, xmax, ymax, 1, 2)
+        + struct.pack("<i", 0)
+        + b"".join(struct.pack("<dd", x, y) for x, y in pts)
+    )
+    rec_hdr = struct.pack(">ii", 1, len(rec_content) // 2)
+    file_len_words = (100 + len(rec_hdr) + len(rec_content)) // 2
+    shp_hdr = (
+        struct.pack(">iiiiiii", 9994, 0, 0, 0, 0, 0, file_len_words)
+        + struct.pack("<ii", 1000, 3)
+        + struct.pack("<dddddddd", xmin, ymin, xmax, ymax, 0.0, 0.0, 0.0, 0.0)
+    )
+    shp_bytes = shp_hdr + rec_hdr + rec_content
+
+    # dBASE III .dbf with 4 fields: DIAMETER (N,8), OWNER (C,30), APN (C,16), NOTES (C,48)
+    fields_spec = [("DIAMETER", b"N", 8), ("OWNER", b"C", 30), ("APN", b"C", 16), ("NOTES", b"C", 48)]
+    hdr_len = 32 + len(fields_spec) * 32 + 1
+    rec_len = 1 + sum(f[2] for f in fields_spec)
+    dbf_hdr = struct.pack("<BBBB I HH 20x", 3, 27, 1, 2, 1, hdr_len, rec_len)
+    fdescs = bytearray()
+    for name, ftype, flen in fields_spec:
+        fdescs.extend(name.encode("ascii").ljust(11, b"\x00") + ftype + b"\x00\x00\x00\x00" + bytes([flen]) + b"\x00" * 15)
+    dbf_rec = (
+        b" "
+        + b"     600"
+        + b"John Q. Landowner".ljust(30, b" ")
+        + b"042-118-09".ljust(16, b" ")
+        + b"Contact ops@apexcivil.com C:\\Users\\jsmith".ljust(48, b" ")
+    )
+    dbf_bytes = dbf_hdr + bytes(fdescs) + b"\x0d" + dbf_rec + b"\x1a"
+    prj_bytes = b'GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]'
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("water_main.shp", shp_bytes)
+        zf.writestr("water_main.dbf", dbf_bytes)
+        zf.writestr("water_main.prj", prj_bytes)
+    return buf.getvalue()
+
+
+def test_shapefile_binary_reversible_scrub_and_restore() -> None:
+    import io
+    import zipfile
+    from sitepulse_scrub.restore_vault import restore_file
+    from sitepulse_scrub.shapefile_scrubber import (
+        _collect_shp_xy,
+        audit_shapefile_zip_bytes,
+        restore_shapefile_zip_bytes,
+        scrub_shapefile_zip_bytes,
+    )
+
+    pol = ScrubPolicy(custom_entities=["Apex Civil LLC"])
+    raw_zip = _make_sample_shapefile_zip_bytes()
+
+    pre = audit_shapefile_zip_bytes(raw_zip, policy=pol, filename="water_main.zip")
+    assert len(pre) >= 4, pre
+
+    res = scrub_shapefile_zip_bytes(raw_zip, policy=pol, filename="water_main.zip", reversible=True)
+    assert res["verified_clean"] is True, res
+    assert res["coordinates_shifted"] == 2
+    assert res["features_preserved"] == 1
+    assert res["restore_map"]["local_only_do_not_upload"] is True
+
+    # Verify binary integrity & exact DBF stride preservation + local (0,0) coordinates
+    with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as z0, zipfile.ZipFile(io.BytesIO(res["scrubbed_bytes"]), "r") as z1:
+        assert len(z1.read("water_main.shp")) == len(z0.read("water_main.shp"))
+        assert len(z1.read("water_main.dbf")) == len(z0.read("water_main.dbf"))
+        xs, ys, n_feat = _collect_shp_xy(z1.read("water_main.shp"))
+        assert n_feat == 1 and abs(xs[0]) < 1e-9 and abs(ys[0]) < 1e-9
+        assert abs(xs[1] - 0.005) < 1e-9 and abs(ys[1] - 0.005) < 1e-9
+        clean_dbf = z1.read("water_main.dbf")
+        assert b"Landowner" not in clean_dbf and b"042-118-09" not in clean_dbf and b"ops@apexcivil.com" not in clean_dbf
+        assert b"600" in clean_dbf  # Engineering pipe diameter preserved!
+        assert b"SITEPULSE_LOCAL_RELATIVE_0_0" in z1.read("water_main.prj")
+
+    # Lossless Reversible Restore round-trip
+    rest = restore_shapefile_zip_bytes(res["scrubbed_bytes"], res["restore_map"], filename="water_main.zip")
+    assert rest["coordinates_restored"] == 2 and rest["dbf_cells_restored"] >= 3 and rest["prj_headers_restored"] == 1
+    with zipfile.ZipFile(io.BytesIO(rest["restored_bytes"]), "r") as zr:
+        rxs, rys, _ = _collect_shp_xy(zr.read("water_main.shp"))
+        assert abs(rxs[0] - (-122.42)) < 1e-9 and abs(rys[0] - 37.77) < 1e-9
+        assert abs(rxs[1] - (-122.415)) < 1e-9 and abs(rys[1] - 37.775) < 1e-9
+        rdbf = zr.read("water_main.dbf")
+        assert b"John Q. Landowner" in rdbf and b"042-118-09" in rdbf and b"ops@apexcivil.com" in rdbf
+        assert b"GCS_WGS_1984" in zr.read("water_main.prj")
+
+    # Also verify audit_file() and restore_file() end-to-end on disk
+    with tempfile.TemporaryDirectory() as td:
+        p_raw = Path(td) / "parcel_raw.zip"
+        p_clean = Path(td) / "parcel_clean.zip"
+        p_map = Path(td) / "parcel_vault.json"
+        p_rest = Path(td) / "parcel_restored.zip"
+        p_raw.write_bytes(raw_zip)
+        assert audit_file(p_raw, policy=pol)["asset_type"] == "shapefile_zip"
+        assert audit_file(p_raw, policy=pol)["clean"] is False
+        p_clean.write_bytes(res["scrubbed_bytes"])
+        assert audit_file(p_clean, policy=pol)["clean"] is True
+        p_map.write_text(json.dumps(res["restore_map"]), encoding="utf-8")
+        rf = restore_file(p_clean, p_map, p_rest)
+        assert rf["coordinates_restored"] == 2 and p_rest.is_file()
+
+
+def test_bcf_bim_issues_reversible_scrub_and_restore() -> None:
+    import io
+    import struct
+    import zipfile
+    import zlib
+    from sitepulse_scrub.bcf_scrubber import (
+        audit_bcf_zip_bytes,
+        inspect_png_metadata_chunks,
+        restore_bcf_zip_bytes,
+        scrub_bcf_zip_bytes,
+    )
+
+    # Minimal valid 1x1 PNG with an injected tEXt metadata chunk containing author PII
+    def _chunk(ctype: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", zlib.crc32(ctype + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    idat = zlib.compress(b"\x00\xff\x00\x00")
+    dirty_png = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"tEXt", b"Author\x00jane.doe@apexcivil.com") + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
+
+    markup_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<Markup><Header><File IfcProject="0xProjGUID1"><Filename>C:\\Users\\jsmith\\Pier7_Struct.rvt</Filename>'
+        '<Reference>https://acc.autodesk.com/projects/secret-pier7</Reference></File></Header>'
+        '<Topic Guid="a1b2c3d4-0001" TopicType="Clash" TopicStatus="Open">'
+        '<Title>Pier 7 Rebar Clash - Apex Civil LLC</Title>'
+        '<CreationAuthor>jane.doe@apexcivil.com</CreationAuthor>'
+        '<AssignedTo>bob.smith@metrodot.gov</AssignedTo>'
+        '<Description>Check clash at 37.774929, -122.419416 with Apex Civil LLC.</Description>'
+        '</Topic><Comment Guid="c1"><Author>jane.doe@apexcivil.com</Author><Comment>Sent to bob.smith@metrodot.gov</Comment></Comment></Markup>'
+    )
+    viewpoint_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<VisualizationInfo Guid="v1"><PerspectiveCamera>'
+        '<CameraViewPoint><X>551100.25</X><Y>4181200.50</Y><Z>18.45</Z></CameraViewPoint>'
+        '<CameraDirection><X>0.0</X><Y>1.0</Y><Z>0.0</Z></CameraDirection>'
+        '<CameraUpVector><X>0.0</X><Y>0.0</Y><Z>1.0</Z></CameraUpVector>'
+        '</PerspectiveCamera></VisualizationInfo>'
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("bcf.version", '<?xml version="1.0"?><Version VersionId="2.1"/>')
+        zf.writestr("a1b2c3d4-0001/markup.bcf", markup_xml)
+        zf.writestr("a1b2c3d4-0001/viewpoint.bcfv", viewpoint_xml)
+        zf.writestr("a1b2c3d4-0001/snapshot.png", dirty_png)
+    raw_bcf = buf.getvalue()
+
+    pol = ScrubPolicy(custom_entities=["Apex Civil LLC"])
+    pre = audit_bcf_zip_bytes(raw_bcf, policy=pol, filename="clash_log.bcfzip")
+    assert len(pre) >= 4, pre
+
+    res = scrub_bcf_zip_bytes(raw_bcf, policy=pol, filename="clash_log.bcfzip", reversible=True)
+    assert res["verified_clean"] is True, res
+    assert res["topics_processed"] == 1 and res["viewpoint_coords_shifted"] == 1
+
+    with zipfile.ZipFile(io.BytesIO(res["scrubbed_bytes"]), "r") as zc:
+        clean_m = zc.read("a1b2c3d4-0001/markup.bcf").decode("utf-8")
+        clean_v = zc.read("a1b2c3d4-0001/viewpoint.bcfv").decode("utf-8")
+        clean_p = zc.read("a1b2c3d4-0001/snapshot.png")
+        assert "jane.doe@apexcivil.com" not in clean_m and "bob.smith@metrodot.gov" not in clean_m and "jsmith" not in clean_m
+        assert 'Guid="a1b2c3d4-0001"' in clean_m and 'IfcProject="0xProjGUID1"' in clean_m
+        assert "<X>0.000000</X><Y>0.000000</Y><Z>18.45</Z>" in clean_v
+        assert inspect_png_metadata_chunks(clean_p) == [] and clean_p.startswith(b"\x89PNG\r\n\x1a\n")
+
+    rest = restore_bcf_zip_bytes(res["scrubbed_bytes"], res["restore_map"], filename="clash_log.bcfzip")
+    assert rest["tokens_restored"] >= 4 and rest["coordinates_restored"] == 1
+    with zipfile.ZipFile(io.BytesIO(rest["restored_bytes"]), "r") as zr:
+        rm = zr.read("a1b2c3d4-0001/markup.bcf").decode("utf-8")
+        rv = zr.read("a1b2c3d4-0001/viewpoint.bcfv").decode("utf-8")
+        assert "jane.doe@apexcivil.com" in rm and "bob.smith@metrodot.gov" in rm and "Apex Civil LLC" in rm
+        assert "<X>551100.250000</X><Y>4181200.500000</Y><Z>18.45</Z>" in rv
+
+
+def test_local_reversible_llm_proxy_json_and_sse_streaming() -> None:
+    import threading
+    import urllib.request
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from sitepulse_scrub.llm_proxy import create_reversible_proxy_server
+
+    seen_by_upstream: list[str] = []
+
+    class _MockLLM(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8")
+            seen_by_upstream.append(body)
+            req_j = json.loads(body)
+            user_msg = req_j["messages"][0]["content"]
+            if req_j.get("stream"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                # Intentionally split a token right across SSE frame boundaries!
+                mid = len(user_msg) // 2
+                part1 = f"data: {json.dumps({'delta': 'Confirmed: ' + user_msg[:mid]})}\n\n"
+                part2 = f"data: {json.dumps({'delta': user_msg[mid:]})}\n\n"
+                self.wfile.write(part1.encode("utf-8"))
+                self.wfile.flush()
+                self.wfile.write(part2.encode("utf-8"))
+                self.wfile.flush()
+                return
+            resp = json.dumps({"choices": [{"message": {"role": "assistant", "content": f"Ack: {user_msg}"}}]}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(resp)))
+            self.end_headers()
+            self.wfile.write(resp)
+
+    mock_srv = ThreadingHTTPServer(("127.0.0.1", 0), _MockLLM)
+    mock_port = mock_srv.server_address[1]
+    t_mock = threading.Thread(target=mock_srv.serve_forever, daemon=True)
+    t_mock.start()
+
+    pol = ScrubPolicy(custom_entities=["Apex Civil Contractors LLC"])
+    with tempfile.TemporaryDirectory() as td:
+        vault_p = Path(td) / "proxy_vault.json"
+        prx_srv, _ = create_reversible_proxy_server(
+            upstream_url=f"http://127.0.0.1:{mock_port}",
+            host="127.0.0.1",
+            port=0,
+            policy=pol,
+            vault_path=vault_p,
+        )
+        prx_port = prx_srv.server_address[1]
+        t_prx = threading.Thread(target=prx_srv.serve_forever, daemon=True)
+        t_prx.start()
+        try:
+            prompt = "Review RFI for Apex Civil Contractors LLC (jane@apexcivil.com) at 37.774929, -122.419416."
+            # 1. JSON round-trip
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{prx_port}/v1/chat/completions",
+                data=json.dumps({"model": "mock", "messages": [{"role": "user", "content": prompt}]}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=10) as r:
+                out_j = json.loads(r.read().decode("utf-8"))
+            reply = out_j["choices"][0]["message"]["content"]
+            assert "Apex Civil Contractors LLC" not in seen_by_upstream[0]
+            assert "jane@apexcivil.com" not in seen_by_upstream[0]
+            assert "37.774929" not in seen_by_upstream[0]
+            assert "Apex Civil Contractors LLC" in reply and "jane@apexcivil.com" in reply and "37.774929, -122.419416" in reply
+
+            # 2. SSE streaming round-trip
+            req_s = urllib.request.Request(
+                f"http://127.0.0.1:{prx_port}/v1/chat/completions",
+                data=json.dumps({"model": "mock", "stream": True, "messages": [{"role": "user", "content": prompt}]}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req_s, timeout=10) as rs:
+                sse_body = rs.read().decode("utf-8")
+            assert "Apex Civil Contractors LLC" in sse_body and "jane@apexcivil.com" in sse_body
+            assert vault_p.is_file()
+        finally:
+            prx_srv.shutdown()
+            prx_srv.server_close()
+            mock_srv.shutdown()
+            mock_srv.server_close()
+
+
 def test_package_zero_leak_18_rules() -> None:
     hits = []
     for p in PKG_ROOT.rglob("*"):
@@ -752,6 +1027,9 @@ if __name__ == "__main__":
         test_v39_real_world_hardening_regressions,
         test_gis_geojson_and_kml_scrubber_and_audit,
         test_kmz_native_and_reversible_restore_vault_all_formats,
+        test_shapefile_binary_reversible_scrub_and_restore,
+        test_bcf_bim_issues_reversible_scrub_and_restore,
+        test_local_reversible_llm_proxy_json_and_sse_streaming,
         test_package_zero_leak_18_rules,
     ]
     for fn in tests:

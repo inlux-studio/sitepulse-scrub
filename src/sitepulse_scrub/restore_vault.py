@@ -1553,6 +1553,23 @@ def restore_file(
         dst.write_bytes(res["restored_kmz_bytes"])
         out = dict(res)
         out.pop("restored_kmz_bytes", None)
+    elif ext in {".bcf", ".bcfzip"} or (ext == ".zip" and rmap.get("format") == "bcfzip"):
+        from .bcf_scrubber import restore_bcf_zip_bytes
+        fmap = (rmap.get("files") or {}).get(src.name) or rmap
+        res = restore_bcf_zip_bytes(raw_bytes, fmap, filename=src.name)
+        dst.write_bytes(res["restored_bytes"])
+        out = dict(res)
+        out.pop("restored_bytes", None)
+    elif ext == ".zip":
+        from .shapefile_scrubber import is_shapefile_zip_bytes, restore_shapefile_zip_bytes
+        if is_shapefile_zip_bytes(raw_bytes):
+            fmap = (rmap.get("files") or {}).get(src.name) or rmap
+            res = restore_shapefile_zip_bytes(raw_bytes, fmap, filename=src.name)
+            dst.write_bytes(res["restored_bytes"])
+            out = dict(res)
+            out.pop("restored_bytes", None)
+        else:
+            raise ValueError(f"Unsupported ZIP format for restore: {src.name}")
     else:
         raw_txt = raw_bytes.decode("utf-8", errors="replace")
         if ext in {".geojson", ".kml"} or (ext == ".json" and detect_gis_format(raw_txt, src.name) == "geojson"):

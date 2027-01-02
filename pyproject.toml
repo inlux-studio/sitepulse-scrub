@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sitepulse-scrub"
-version = "0.6.0"
-description = "Zero-dependency AEC/Civil AI privacy scrubber & local Reversible Restore Vault (CAD PDFs with 90-deg plot-stamp & PE-seal redaction, AutoCAD DXF, Revit/BIM IFC, LandXML surveys, Civil GIS GeoJSON/KML/KMZ, binary DWG/RVT audit, EXIF/GPS, RFIs), forensic binary leak gate, deterministic VLM eval harness, and local 14-tool MCP server by SitePulse by INLUX."
+version = "0.7.0"
+description = "Zero-dependency AEC/Civil AI privacy scrubber, Reversible Restore Vault & local transparent LLM Proxy (CAD PDFs with 90-deg plot stamps & monochrome PE seals, ESRI Shapefile .shp/.dbf/.prj, buildingSMART BCF .bcfzip, AutoCAD DXF, Revit IFC, LandXML, GeoJSON/KML/KMZ, binary DWG/RVT audit, EXIF/GPS), forensic leak gate, VLM eval harness & 16-tool MCP server by SitePulse by INLUX."
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.10"
@@ -30,6 +30,11 @@ keywords = [
   "geojson",
   "kml",
   "kmz",
+  "shapefile",
+  "dbf",
+  "bcf",
+  "bcfzip",
+  "llm-proxy",
   "gis",
   "reversible-redaction",
   "surveying",

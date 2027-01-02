@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .binary_audit import DWG_EXTS, DXF_EXTS, GIS_EXTS, IFC_EXTS, IMAGE_EXTS, LANDXML_EXTS, PDF_EXTS, RVT_EXTS, TEXT_EXTS, VIDEO_EXTS, audit_file
+from .bcf_scrubber import is_bcf_zip_bytes, scrub_bcf_zip_bytes
+from .binary_audit import ARCHIVE_EXTS, BCF_EXTS, DWG_EXTS, DXF_EXTS, GIS_EXTS, IFC_EXTS, IMAGE_EXTS, LANDXML_EXTS, PDF_EXTS, RVT_EXTS, TEXT_EXTS, VIDEO_EXTS, audit_file
 from .dxf_scrubber import scrub_dxf_file
 from .exif_stripper import strip_jpeg_file
 from .geojson_scrubber import is_geojson_text, scrub_gis_file
@@ -27,10 +28,11 @@ from .restore_vault import (
     scrub_text_reversible,
 )
 from .rules import ScrubPolicy
+from .shapefile_scrubber import is_shapefile_zip_bytes, scrub_shapefile_zip_bytes
 from .text_scrubber import scrub_text_file
 
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", ".venv", "node_modules"}
-SUPPORTED_EXTS = IMAGE_EXTS | PDF_EXTS | VIDEO_EXTS | IFC_EXTS | DXF_EXTS | LANDXML_EXTS | GIS_EXTS | DWG_EXTS | RVT_EXTS | TEXT_EXTS
+SUPPORTED_EXTS = IMAGE_EXTS | PDF_EXTS | VIDEO_EXTS | IFC_EXTS | DXF_EXTS | LANDXML_EXTS | GIS_EXTS | BCF_EXTS | ARCHIVE_EXTS | DWG_EXTS | RVT_EXTS | TEXT_EXTS
 
 
 def _collect_files(target: Path) -> list[Path]:
@@ -307,6 +309,20 @@ def batch_scrub_directory(
             else:
                 info = scrub_gis_file(fp, dst, policy=pol)
             processed.append({"file": str(rel), "action": f"scrub_gis_{info['format']}", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
+        elif ext in BCF_EXTS or (ext in ARCHIVE_EXTS and is_bcf_zip_bytes(fp.read_bytes())):
+            info = scrub_bcf_zip_bytes(fp.read_bytes(), policy=pol, filename=rel_posix, reversible=use_vault)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(info["scrubbed_bytes"])
+            if use_vault and "restore_map" in info:
+                bundle_files_map[rel_posix] = info["restore_map"]
+            processed.append({"file": str(rel), "action": "scrub_bcf_bim", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
+        elif ext in ARCHIVE_EXTS and is_shapefile_zip_bytes(fp.read_bytes()):
+            info = scrub_shapefile_zip_bytes(fp.read_bytes(), policy=pol, filename=rel_posix, reversible=use_vault)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(info["scrubbed_bytes"])
+            if use_vault and "restore_map" in info:
+                bundle_files_map[rel_posix] = info["restore_map"]
+            processed.append({"file": str(rel), "action": "scrub_shapefile_gis", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
         elif ext in TEXT_EXTS:
             if use_vault:
                 raw_t = fp.read_text(encoding="utf-8", errors="replace")

@@ -12,6 +12,7 @@ from typing import Any
 
 from . import __version__
 from .batch_compliance import audit_path, batch_scrub_directory
+from .bcf_scrubber import scrub_bcf_file, scrub_bcf_markup_text
 from .binary_audit import audit_file
 from .cad_binary_audit import audit_cad_binary_file, inspect_cad_binary_bytes
 from .dxf_scrubber import scrub_dxf_file, scrub_dxf_text
@@ -35,6 +36,7 @@ from .restore_vault import (
     scrub_text_reversible,
 )
 from .rules import CAD_LAYOUT_PRESETS, ScrubPolicy, load_policy, sample_policy_template
+from .shapefile_scrubber import scrub_shapefile_file
 from .text_scrubber import audit_text_leaks, scrub_text
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
@@ -329,6 +331,48 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
         "annotations": {"title": "Check SitePulse License & Tiers", "readOnlyHint": True, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "scrub_shapefile_gis",
+        "description": (
+            "Zero-dependency local ESRI Shapefile (.zip containing .shp + .dbf + .prj) scrubber. "
+            "Uniformly shifts binary .shp 2D/3D vertices & bounding boxes to local (0,0) with 0.000000 distortion, "
+            "scrubs landowner/APN/address columns inside fixed-width binary .dbf tables, neutralizes .prj EPSG WKT, "
+            "and optionally emits a local-only restore_map JSON for lossless restoration."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_path": {"type": "string", "description": "Path to zipped ESRI Shapefile (.zip)."},
+                "dst_path": {"type": "string", "description": "Output path for scrubbed zipped Shapefile."},
+                "reversible": {"type": "boolean", "default": False},
+                "restore_map_path": {"type": "string", "description": "Optional local JSON path to save restore map."},
+                "custom_entities": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["src_path", "dst_path"],
+        },
+        "annotations": {"title": "Scrub ESRI Shapefile (.zip/.shp/.dbf/.prj)", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "scrub_bcf_bim_issues",
+        "description": (
+            "Zero-dependency buildingSMART BIM Collaboration Format (.bcf / .bcfzip / markup.bcf) scrubber. "
+            "Redacts author emails, assignees, ACC/BIM360 links, and comment PII while keeping Topic & IFC GUIDs intact, "
+            "shifts viewpoint.bcfv coordinates to local (0,0), losslessly strips snapshot PNG metadata chunks, "
+            "and optionally emits a local-only restore map for lossless restoration."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_path": {"type": "string", "description": "Path to local .bcf or .bcfzip archive."},
+                "dst_path": {"type": "string", "description": "Output path for scrubbed .bcfzip archive."},
+                "markup_xml": {"type": "string", "description": "Or pass raw markup.bcf XML text directly."},
+                "reversible": {"type": "boolean", "default": False},
+                "restore_map_path": {"type": "string"},
+                "custom_entities": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+        "annotations": {"title": "Scrub buildingSMART BCF (.bcf/.bcfzip)", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
 ]
 
@@ -647,6 +691,34 @@ class SitePulseMCPHandler:
                     return self._wrap({"error": "Provide either src_path or base64_bytes"}, is_error=True)
                 raw_b = base64.b64decode(b64)
                 return self._wrap(inspect_cad_binary_bytes(raw_b, filename=str(args.get("filename") or ""), policy=pol))
+
+            if name == "scrub_shapefile_gis":
+                pol = ScrubPolicy(custom_entities=list(args.get("custom_entities") or []))
+                res = scrub_shapefile_file(
+                    args["src_path"],
+                    args["dst_path"],
+                    policy=pol,
+                    reversible=bool(args.get("reversible", False)) or bool(args.get("restore_map_path")),
+                    restore_map_out=args.get("restore_map_path"),
+                )
+                return self._wrap(res)
+
+            if name == "scrub_bcf_bim_issues":
+                pol = ScrubPolicy(custom_entities=list(args.get("custom_entities") or []))
+                if args.get("src_path"):
+                    dst = args.get("dst_path") or (str(args["src_path"]) + ".clean.bcfzip")
+                    res = scrub_bcf_file(
+                        args["src_path"],
+                        dst,
+                        policy=pol,
+                        reversible=bool(args.get("reversible", False)) or bool(args.get("restore_map_path")),
+                        restore_map_out=args.get("restore_map_path"),
+                    )
+                    return self._wrap(res)
+                raw_m = str(args.get("markup_xml") or "")
+                if not raw_m:
+                    return self._wrap({"error": "Provide either src_path or markup_xml"}, is_error=True)
+                return self._wrap(scrub_bcf_markup_text(raw_m, policy=pol, reversible=bool(args.get("reversible", False))))
 
             if name == "eval_aec_benchmark":
                 action = str(args.get("action") or "list_tasks")

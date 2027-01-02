@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import __version__
 from .batch_compliance import audit_path, batch_scrub_directory, to_sarif_210
+from .bcf_scrubber import scrub_bcf_file
 from .cad_binary_audit import audit_cad_binary_file
 from .dxf_scrubber import scrub_dxf_file
 from .eval_runner import evaluate_predictions, load_jsonl, load_open_tasks, run_demo_benchmark
@@ -16,6 +17,7 @@ from .geojson_scrubber import scrub_gis_file
 from .ifc_scrubber import scrub_ifc_file, scrub_ifc_text
 from .landxml_scrubber import scrub_landxml_file
 from .licensing import verify_license
+from .llm_proxy import create_reversible_proxy_server
 from .mcp_server import run_stdio_server
 from .restore_vault import (
     restore_file,
@@ -27,6 +29,7 @@ from .restore_vault import (
     scrub_text_reversible,
 )
 from .rules import CAD_LAYOUT_PRESETS, load_policy, sample_policy_template
+from .shapefile_scrubber import scrub_shapefile_file
 from .text_scrubber import scrub_text, scrub_text_file
 
 
@@ -165,6 +168,28 @@ def main(argv: list[str] | None = None) -> int:
     p_pol = sub.add_parser("init-policy", help="Write a starter AEC privacy policy JSON file.")
     p_pol.add_argument("--preset", choices=sorted(CAD_LAYOUT_PRESETS.keys()), default="iso-19650")
     p_pol.add_argument("-o", "--out", type=Path, default=Path("sitepulse_policy.json"))
+
+    # scrub-shapefile
+    p_shp = sub.add_parser("scrub-shapefile", help="Zero-dependency binary ESRI Shapefile (.zip: .shp/.dbf/.prj) coordinate shifter & DBF attribute scrubber.")
+    p_shp.add_argument("src", type=Path)
+    p_shp.add_argument("-o", "--out", type=Path, required=True)
+    p_shp.add_argument("--policy", type=Path, default=None)
+    p_shp.add_argument("--restore-map", type=Path, default=None, help="Save local-only restore vault JSON for lossless coordinate/DBF/PRJ restore.")
+
+    # scrub-bcf
+    p_bcf = sub.add_parser("scrub-bcf", help="Zero-dependency buildingSMART BCF (.bcf/.bcfzip) BIM issue/author/viewpoint/snapshot scrubber.")
+    p_bcf.add_argument("src", type=Path)
+    p_bcf.add_argument("-o", "--out", type=Path, required=True)
+    p_bcf.add_argument("--policy", type=Path, default=None)
+    p_bcf.add_argument("--restore-map", type=Path, default=None, help="Save local-only restore vault JSON for lossless BCF restore.")
+
+    # proxy
+    p_prx = sub.add_parser("proxy", help="Start local 127.0.0.1 transparent reversible LLM privacy proxy (OpenAI / Anthropic / Claude Code / Cursor).")
+    p_prx.add_argument("--upstream", default="https://api.openai.com", help="Upstream LLM base URL (e.g. https://api.openai.com or https://api.anthropic.com).")
+    p_prx.add_argument("--host", default="127.0.0.1")
+    p_prx.add_argument("--port", type=int, default=8765)
+    p_prx.add_argument("--policy", type=Path, default=None)
+    p_prx.add_argument("--vault", type=Path, default=Path("sitepulse_proxy_vault.json"), help="Local-only token vault JSON path.")
 
     args = parser.parse_args(argv)
 
@@ -333,6 +358,41 @@ def main(argv: list[str] | None = None) -> int:
             )
             _dump(res)
             return 0 if res["verified_clean"] else 2
+
+        if args.cmd == "scrub-shapefile":
+            pol = load_policy(args.policy)
+            res = scrub_shapefile_file(args.src, args.out, policy=pol, reversible=bool(args.restore_map), restore_map_out=args.restore_map)
+            _dump({k: v for k, v in res.items() if k != "restore_map"})
+            return 0 if res["verified_clean"] else 2
+
+        if args.cmd == "scrub-bcf":
+            pol = load_policy(args.policy)
+            res = scrub_bcf_file(args.src, args.out, policy=pol, reversible=bool(args.restore_map), restore_map_out=args.restore_map)
+            _dump({k: v for k, v in res.items() if k != "restore_map"})
+            return 0 if res["verified_clean"] else 2
+
+        if args.cmd == "proxy":
+            pol = load_policy(args.policy)
+            srv, _ = create_reversible_proxy_server(
+                upstream_url=args.upstream,
+                host=args.host,
+                port=args.port,
+                policy=pol,
+                vault_path=args.vault,
+            )
+            print(json.dumps({
+                "ok": True,
+                "service": "sitepulse-reversible-llm-proxy",
+                "listen": f"http://{args.host}:{args.port}",
+                "upstream": args.upstream,
+                "vault": str(args.vault),
+                "hint": f"Set OPENAI_BASE_URL=http://{args.host}:{args.port}/v1 or ANTHROPIC_BASE_URL=http://{args.host}:{args.port}",
+            }, indent=2), flush=True)
+            try:
+                srv.serve_forever()
+            except KeyboardInterrupt:
+                srv.shutdown()
+            return 0
 
         if args.cmd == "restore":
             if args.src is None:

@@ -7,9 +7,19 @@ native JSON-RPC 2.0 Model Context Protocol (MCP) stdio server.
 """
 from __future__ import annotations
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 __brand__ = "SitePulse by INLUX"
 
+from .bcf_scrubber import (
+    audit_bcf_markup_text,
+    audit_bcf_zip_bytes,
+    is_bcf_zip_bytes,
+    restore_bcf_zip_bytes,
+    scrub_bcf_file,
+    scrub_bcf_markup_text,
+    scrub_bcf_zip_bytes,
+    strip_png_metadata_bytes,
+)
 from .binary_audit import (
     audit_file,
     inspect_jpeg_binary_markers,
@@ -37,6 +47,7 @@ from .geojson_scrubber import (
 from .ifc_scrubber import audit_ifc_text, scrub_ifc_file, scrub_ifc_text
 from .landxml_scrubber import audit_landxml_text, is_landxml_text, scrub_landxml_file, scrub_landxml_text
 from .licensing import LicenseStatus, verify_license
+from .llm_proxy import ReversibleProxyEngine, create_reversible_proxy_server
 from .restore_vault import (
     RESTORE_MAP_SCHEMA,
     restore_dxf_text,
@@ -53,40 +64,61 @@ from .restore_vault import (
     scrub_text_reversible,
 )
 from .rules import ScrubPolicy, load_policy
+from .shapefile_scrubber import (
+    audit_dbf_bytes,
+    audit_shapefile_zip_bytes,
+    is_shapefile_zip_bytes,
+    restore_shapefile_zip_bytes,
+    scrub_shapefile_file,
+    scrub_shapefile_zip_bytes,
+)
 from .text_scrubber import audit_text_leaks, scrub_text
 
 __all__ = [
     "__version__",
     "__brand__",
     "RESTORE_MAP_SCHEMA",
+    "ReversibleProxyEngine",
     "LicenseStatus",
     "ScrubPolicy",
+    "audit_bcf_markup_text",
+    "audit_bcf_zip_bytes",
     "audit_cad_binary_file",
+    "audit_dbf_bytes",
     "audit_dxf_text",
     "audit_file",
     "audit_gis_text",
     "audit_ifc_text",
     "audit_kmz_bytes",
     "audit_landxml_text",
+    "audit_shapefile_zip_bytes",
     "audit_text_leaks",
+    "create_reversible_proxy_server",
     "inspect_cad_binary_bytes",
     "inspect_dwg_binary",
     "inspect_jpeg_binary_markers",
     "inspect_mp4_binary",
     "inspect_pdf_binary",
     "inspect_rvt_binary",
+    "is_bcf_zip_bytes",
     "is_geojson_text",
     "is_kml_text",
     "is_kmz_bytes",
     "is_landxml_text",
+    "is_shapefile_zip_bytes",
     "load_policy",
+    "restore_bcf_zip_bytes",
     "restore_dxf_text",
     "restore_file",
     "restore_gis_text",
     "restore_ifc_text",
     "restore_kmz_bytes",
     "restore_landxml_text",
+    "restore_shapefile_zip_bytes",
     "restore_text",
+    "scrub_bcf_file",
+    "scrub_bcf_markup_text",
+    "scrub_bcf_zip_bytes",
     "scrub_dxf_file",
     "scrub_dxf_reversible",
     "scrub_dxf_text",
@@ -100,9 +132,12 @@ __all__ = [
     "scrub_landxml_file",
     "scrub_landxml_reversible",
     "scrub_landxml_text",
+    "scrub_shapefile_file",
+    "scrub_shapefile_zip_bytes",
     "scrub_text",
     "scrub_text_reversible",
     "strip_jpeg_bytes",
     "strip_jpeg_file",
+    "strip_png_metadata_bytes",
     "verify_license",
 ]
