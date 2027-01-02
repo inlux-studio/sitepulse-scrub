@@ -7,7 +7,7 @@ native JSON-RPC 2.0 Model Context Protocol (MCP) stdio server.
 """
 from __future__ import annotations
 
-__version__ = "0.9.0"
+__version__ = "0.10.0"
 __brand__ = "SitePulse by INLUX"
 
 from .bcf_scrubber import (
@@ -31,6 +31,13 @@ from .cad_binary_audit import (
     inspect_cad_binary_bytes,
     inspect_dwg_binary,
     inspect_rvt_binary,
+)
+from .citygml_scrubber import (
+    audit_citygml_text,
+    is_citygml_text,
+    restore_citygml_text,
+    scrub_citygml_file,
+    scrub_citygml_text,
 )
 from .dxf_scrubber import audit_dxf_text, scrub_dxf_file, scrub_dxf_text
 from .e57_scrubber import (
@@ -101,6 +108,13 @@ from .shapefile_scrubber import (
     scrub_shapefile_zip_bytes,
 )
 from .text_scrubber import audit_text_leaks, scrub_text
+from .xodr_scrubber import (
+    audit_xodr_text,
+    is_xodr_text,
+    restore_xodr_text,
+    scrub_xodr_file,
+    scrub_xodr_text,
+)
 
 __all__ = [
     "__version__",
@@ -112,6 +126,7 @@ __all__ = [
     "audit_bcf_markup_text",
     "audit_bcf_zip_bytes",
     "audit_cad_binary_file",
+    "audit_citygml_text",
     "audit_dbf_bytes",
     "audit_dxf_text",
     "audit_e57_bytes",
@@ -125,6 +140,7 @@ __all__ = [
     "audit_las_bytes",
     "audit_shapefile_zip_bytes",
     "audit_text_leaks",
+    "audit_xodr_text",
     "create_reversible_proxy_server",
     "inspect_cad_binary_bytes",
     "inspect_dwg_binary",
@@ -133,6 +149,7 @@ __all__ = [
     "inspect_pdf_binary",
     "inspect_rvt_binary",
     "is_bcf_zip_bytes",
+    "is_citygml_text",
     "is_e57_bytes",
     "is_geojson_text",
     "is_gpkg_bytes",
@@ -142,8 +159,10 @@ __all__ = [
     "is_las_bytes",
     "is_shapefile_zip_bytes",
     "is_tiff_bytes",
+    "is_xodr_text",
     "load_policy",
     "restore_bcf_zip_bytes",
+    "restore_citygml_text",
     "restore_dxf_text",
     "restore_e57_bytes",
     "restore_file",
@@ -156,9 +175,12 @@ __all__ = [
     "restore_las_bytes",
     "restore_shapefile_zip_bytes",
     "restore_text",
+    "restore_xodr_text",
     "scrub_bcf_file",
     "scrub_bcf_markup_text",
     "scrub_bcf_zip_bytes",
+    "scrub_citygml_file",
+    "scrub_citygml_text",
     "scrub_dxf_file",
     "scrub_dxf_reversible",
     "scrub_dxf_text",
@@ -183,6 +205,8 @@ __all__ = [
     "scrub_shapefile_file",
     "scrub_shapefile_zip_bytes",
     "scrub_text",
+    "scrub_xodr_file",
+    "scrub_xodr_text",
     "scrub_text_reversible",
     "strip_jpeg_bytes",
     "strip_jpeg_file",

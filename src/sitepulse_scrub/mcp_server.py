@@ -15,6 +15,7 @@ from .batch_compliance import audit_path, batch_scrub_directory
 from .bcf_scrubber import scrub_bcf_file, scrub_bcf_markup_text
 from .binary_audit import audit_file
 from .cad_binary_audit import audit_cad_binary_file, inspect_cad_binary_bytes
+from .citygml_scrubber import restore_citygml_text, scrub_citygml_file, scrub_citygml_text
 from .dxf_scrubber import scrub_dxf_file, scrub_dxf_text
 from .e57_scrubber import audit_e57_bytes, scrub_e57_file
 from .eval_runner import evaluate_predictions, load_open_tasks, run_demo_benchmark
@@ -42,6 +43,7 @@ from .restore_vault import (
 from .rules import CAD_LAYOUT_PRESETS, ScrubPolicy, load_policy, sample_policy_template
 from .shapefile_scrubber import scrub_shapefile_file
 from .text_scrubber import audit_text_leaks, scrub_text
+from .xodr_scrubber import restore_xodr_text, scrub_xodr_file, scrub_xodr_text
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
 
@@ -211,7 +213,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "src_path": {"type": "string", "description": "Optional local scrubbed/AI-edited file path to restore (.txt/.geojson/.kml/.kmz/.xml/.dxf/.ifc)."},
                 "dst_path": {"type": "string", "description": "Optional output path for restored file."},
                 "scrubbed_text": {"type": "string", "description": "Optional inline scrubbed text/GeoJSON/KML/LandXML/DXF/IFC string to restore."},
-                "format": {"type": "string", "enum": ["auto", "text", "geojson", "kml", "landxml", "dxf", "ifc"], "default": "auto"},
+                "format": {"type": "string", "enum": ["auto", "text", "geojson", "kml", "landxml", "dxf", "ifc", "xodr", "citygml"], "default": "auto"},
                 "restore_map_path": {"type": "string", "description": "Path to local sitepulse_restore_map.json."},
                 "restore_map": {"type": "object", "additionalProperties": True, "description": "Optional inline restore_map object from a prior reversible scrub call."},
                 "filename": {"type": "string", "description": "Optional filename hint for multi-file bundle restore maps."},
@@ -458,6 +460,54 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "required": ["src_path"],
         },
         "annotations": {"title": "Scrub OGC GeoPackage (.gpkg)", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "scrub_opendrive_xodr",
+        "description": (
+            "Zero-dependency ASAM OpenDRIVE (.xodr v1.4-v1.8) HD highway map reversible privacy scrubber for AV / CARLA / SUMO / DOT twins. "
+            "Dual-mode coordinate normalization (zeros <offset x/y> leaving clothoids/spirals/arcs untouched OR shifts <planView><geometry> "
+            "uniformly with 0.0000m curvature distortion), neutralizes <geoReference> PROJ.4/WKT, scrubs header vendor/date/bounds, "
+            "<road>/<junction> names, <include> paths & PII, with optional bit-exact & live reversible restore vault."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_path": {"type": "string", "description": "Optional path to local .xodr OpenDRIVE map."},
+                "dst_path": {"type": "string", "description": "Optional output path for scrubbed .xodr."},
+                "xodr_text": {"type": "string", "description": "Optional inline OpenDRIVE XML text."},
+                "filename": {"type": "string", "default": "highway.xodr"},
+                "shift_coordinates": {"type": "boolean", "default": True},
+                "scrub_crs": {"type": "boolean", "default": True},
+                "custom_entities": {"type": "array", "items": {"type": "string"}},
+                "reversible": {"type": "boolean", "default": False},
+                "restore_map_path": {"type": "string"},
+            },
+        },
+        "annotations": {"title": "Scrub ASAM OpenDRIVE (.xodr) Highway Map", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "scrub_citygml_3d",
+        "description": (
+            "Zero-dependency OGC CityGML 2.0 / 3.0 (.gml / .citygml) 3D city digital twin reversible privacy scrubber (PLATEAU / INSPIRE / LoD1-LoD4). "
+            "Preserves all XML namespace prefixes, shifts horizontal (c0,c1) in posList/pos/Envelope to local (0,0) keeping Z elevation intact "
+            "(0.0000m 3D mesh distortion), neutralizes EPSG srsName, redacts OASIS xAL physical addresses & sensitive generic attributes, "
+            "with optional bit-exact & live reversible restore vault."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_path": {"type": "string", "description": "Optional path to local .gml / .citygml file."},
+                "dst_path": {"type": "string", "description": "Optional output path for scrubbed CityGML."},
+                "citygml_text": {"type": "string", "description": "Optional inline CityGML 2.0/3.0 XML text."},
+                "filename": {"type": "string", "default": "city.gml"},
+                "shift_coordinates": {"type": "boolean", "default": True},
+                "scrub_crs": {"type": "boolean", "default": True},
+                "custom_entities": {"type": "array", "items": {"type": "string"}},
+                "reversible": {"type": "boolean", "default": False},
+                "restore_map_path": {"type": "string"},
+            },
+        },
+        "annotations": {"title": "Scrub OGC CityGML 2.0/3.0 (.gml) 3D City Twin", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
 ]
 
@@ -751,6 +801,10 @@ class SitePulseMCPHandler:
                         fmt = "kml"
                     elif "<landxml" in stxt[:2048].lower():
                         fmt = "landxml"
+                    elif "<opendrive" in stxt[:4096].lower():
+                        fmt = "xodr"
+                    elif "citymodel" in stxt[:8192].lower() or "opengis.net/citygml" in stxt[:8192].lower():
+                        fmt = "citygml"
                     elif "ISO-10303-21;" in stxt[:256]:
                         fmt = "ifc"
                     elif stxt.lstrip().startswith("0\nSECTION"):
@@ -759,6 +813,10 @@ class SitePulseMCPHandler:
                     return self._wrap(restore_gis_text(stxt, rmap, filename=fname))
                 if fmt == "landxml":
                     return self._wrap(restore_landxml_text(stxt, rmap, filename=fname))
+                if fmt == "xodr":
+                    return self._wrap(restore_xodr_text(stxt, rmap, filename=fname or "highway.xodr"))
+                if fmt == "citygml":
+                    return self._wrap(restore_citygml_text(stxt, rmap, filename=fname or "city.gml"))
                 if fmt == "dxf":
                     return self._wrap(restore_dxf_text(stxt, rmap, filename=fname))
                 if fmt == "ifc":
@@ -857,6 +915,62 @@ class SitePulseMCPHandler:
                     restore_map_out=args.get("restore_map_path"),
                 )
                 return self._wrap(res)
+
+            if name == "scrub_opendrive_xodr":
+                if args.get("src_path"):
+                    src = str(args["src_path"])
+                    dst = args.get("dst_path") or (src + ".clean.xodr")
+                    res = scrub_xodr_file(
+                        src,
+                        dst,
+                        custom_entities=list(args.get("custom_entities") or []) or None,
+                        shift_coordinates=bool(args.get("shift_coordinates", True)),
+                        scrub_crs=bool(args.get("scrub_crs", True)),
+                        reversible=bool(args.get("reversible", False)) or bool(args.get("restore_map_path")),
+                        restore_map_out=args.get("restore_map_path"),
+                    )
+                    return self._wrap(res)
+                raw_x = str(args.get("xodr_text") or "")
+                if not raw_x:
+                    return self._wrap({"error": "Provide either src_path or xodr_text"}, is_error=True)
+                return self._wrap(
+                    scrub_xodr_text(
+                        raw_x,
+                        filename=str(args.get("filename") or "highway.xodr"),
+                        custom_entities=list(args.get("custom_entities") or []) or None,
+                        shift_coordinates=bool(args.get("shift_coordinates", True)),
+                        scrub_crs=bool(args.get("scrub_crs", True)),
+                        reversible=bool(args.get("reversible", False)),
+                    )
+                )
+
+            if name == "scrub_citygml_3d":
+                if args.get("src_path"):
+                    src = str(args["src_path"])
+                    dst = args.get("dst_path") or (src + ".clean.gml")
+                    res = scrub_citygml_file(
+                        src,
+                        dst,
+                        custom_entities=list(args.get("custom_entities") or []) or None,
+                        shift_coordinates=bool(args.get("shift_coordinates", True)),
+                        scrub_crs=bool(args.get("scrub_crs", True)),
+                        reversible=bool(args.get("reversible", False)) or bool(args.get("restore_map_path")),
+                        restore_map_out=args.get("restore_map_path"),
+                    )
+                    return self._wrap(res)
+                raw_c = str(args.get("citygml_text") or "")
+                if not raw_c:
+                    return self._wrap({"error": "Provide either src_path or citygml_text"}, is_error=True)
+                return self._wrap(
+                    scrub_citygml_text(
+                        raw_c,
+                        filename=str(args.get("filename") or "city.gml"),
+                        custom_entities=list(args.get("custom_entities") or []) or None,
+                        shift_coordinates=bool(args.get("shift_coordinates", True)),
+                        scrub_crs=bool(args.get("scrub_crs", True)),
+                        reversible=bool(args.get("reversible", False)),
+                    )
+                )
 
             if name == "eval_aec_benchmark":
                 action = str(args.get("action") or "list_tasks")

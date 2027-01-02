@@ -10,6 +10,7 @@ from . import __version__
 from .batch_compliance import audit_path, batch_scrub_directory, to_sarif_210
 from .bcf_scrubber import scrub_bcf_file
 from .cad_binary_audit import audit_cad_binary_file
+from .citygml_scrubber import scrub_citygml_file
 from .dxf_scrubber import scrub_dxf_file
 from .e57_scrubber import scrub_e57_file
 from .eval_runner import evaluate_predictions, load_jsonl, load_open_tasks, run_demo_benchmark
@@ -35,6 +36,7 @@ from .restore_vault import (
 from .rules import CAD_LAYOUT_PRESETS, load_policy, sample_policy_template
 from .shapefile_scrubber import scrub_shapefile_file
 from .text_scrubber import scrub_text, scrub_text_file
+from .xodr_scrubber import scrub_xodr_file
 
 
 def _dump(obj: object, out_path: Path | None = None) -> None:
@@ -211,6 +213,24 @@ def main(argv: list[str] | None = None) -> int:
     p_gpkg.add_argument("-o", "--out", type=Path, required=True)
     p_gpkg.add_argument("--policy", type=Path, default=None)
     p_gpkg.add_argument("--restore-map", type=Path, default=None, help="Save local-only restore vault JSON for lossless GeoPackage coordinate, CRS & token restore.")
+
+    # scrub-xodr
+    p_xodr = sub.add_parser("scrub-xodr", help="Zero-dependency ASAM OpenDRIVE (.xodr v1.4-1.8) HD highway map dual-mode coordinate, geoReference, vendor/road-name & PII scrubber with reversible restore.")
+    p_xodr.add_argument("src", type=Path)
+    p_xodr.add_argument("-o", "--out", type=Path, required=True)
+    p_xodr.add_argument("--policy", type=Path, default=None)
+    p_xodr.add_argument("--keep-coords", action="store_true", help="Do not zero <offset> or shift <planView><geometry> coordinates.")
+    p_xodr.add_argument("--keep-crs", action="store_true", help="Keep <geoReference> PROJ.4/WKT.")
+    p_xodr.add_argument("--restore-map", type=Path, default=None, help="Save local-only restore vault JSON for lossless OpenDRIVE restore.")
+
+    # scrub-citygml
+    p_cgml = sub.add_parser("scrub-citygml", help="Zero-dependency OGC CityGML 2.0/3.0 (.gml/.citygml) 3D city twin coordinate shifter (Z intact), srsName, xAL address & generic-attribute scrubber with reversible restore.")
+    p_cgml.add_argument("src", type=Path)
+    p_cgml.add_argument("-o", "--out", type=Path, required=True)
+    p_cgml.add_argument("--policy", type=Path, default=None)
+    p_cgml.add_argument("--keep-coords", action="store_true", help="Do not shift GML horizontal coordinates.")
+    p_cgml.add_argument("--keep-crs", action="store_true", help="Keep EPSG srsName attributes.")
+    p_cgml.add_argument("--restore-map", type=Path, default=None, help="Save local-only restore vault JSON for lossless CityGML restore.")
 
     # proxy
     p_prx = sub.add_parser("proxy", help="Start local 127.0.0.1 transparent reversible LLM privacy proxy (OpenAI / Anthropic / Claude Code / Cursor).")
@@ -421,6 +441,34 @@ def main(argv: list[str] | None = None) -> int:
                 args.src,
                 args.out,
                 custom_entities=list(pol.custom_entities) if pol else None,
+                reversible=bool(args.restore_map),
+                restore_map_out=args.restore_map,
+            )
+            _dump({k: v for k, v in res.items() if k != "restore_map"})
+            return 0 if res["verified_clean"] else 2
+
+        if args.cmd == "scrub-xodr":
+            pol = load_policy(args.policy)
+            res = scrub_xodr_file(
+                args.src,
+                args.out,
+                custom_entities=list(pol.custom_entities) if pol else None,
+                shift_coordinates=not args.keep_coords,
+                scrub_crs=not args.keep_crs,
+                reversible=bool(args.restore_map),
+                restore_map_out=args.restore_map,
+            )
+            _dump({k: v for k, v in res.items() if k != "restore_map"})
+            return 0 if res["verified_clean"] else 2
+
+        if args.cmd == "scrub-citygml":
+            pol = load_policy(args.policy)
+            res = scrub_citygml_file(
+                args.src,
+                args.out,
+                custom_entities=list(pol.custom_entities) if pol else None,
+                shift_coordinates=not args.keep_coords,
+                scrub_crs=not args.keep_crs,
                 reversible=bool(args.restore_map),
                 restore_map_out=args.restore_map,
             )

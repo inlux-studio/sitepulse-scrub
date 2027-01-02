@@ -11,7 +11,8 @@ from typing import Any
 
 from . import __version__
 from .bcf_scrubber import is_bcf_zip_bytes, scrub_bcf_zip_bytes
-from .binary_audit import ARCHIVE_EXTS, BCF_EXTS, DWG_EXTS, DXF_EXTS, E57_EXTS, GEOTIFF_EXTS, GIS_EXTS, GPKG_EXTS, IFC_EXTS, IMAGE_EXTS, LANDXML_EXTS, LIDAR_EXTS, PDF_EXTS, RVT_EXTS, TEXT_EXTS, VIDEO_EXTS, audit_file
+from .binary_audit import ARCHIVE_EXTS, BCF_EXTS, CITYGML_EXTS, DWG_EXTS, DXF_EXTS, E57_EXTS, GEOTIFF_EXTS, GIS_EXTS, GPKG_EXTS, IFC_EXTS, IMAGE_EXTS, LANDXML_EXTS, LIDAR_EXTS, PDF_EXTS, RVT_EXTS, TEXT_EXTS, VIDEO_EXTS, XODR_EXTS, audit_file
+from .citygml_scrubber import is_citygml_text, scrub_citygml_text
 from .dxf_scrubber import scrub_dxf_file
 from .e57_scrubber import is_e57_bytes, scrub_e57_bytes
 from .exif_stripper import strip_jpeg_file
@@ -34,9 +35,10 @@ from .restore_vault import (
 from .rules import ScrubPolicy
 from .shapefile_scrubber import is_shapefile_zip_bytes, scrub_shapefile_zip_bytes
 from .text_scrubber import scrub_text_file
+from .xodr_scrubber import is_xodr_text, scrub_xodr_text
 
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", ".venv", "node_modules"}
-SUPPORTED_EXTS = IMAGE_EXTS | PDF_EXTS | VIDEO_EXTS | IFC_EXTS | DXF_EXTS | LANDXML_EXTS | GIS_EXTS | LIDAR_EXTS | GEOTIFF_EXTS | E57_EXTS | GPKG_EXTS | BCF_EXTS | ARCHIVE_EXTS | DWG_EXTS | RVT_EXTS | TEXT_EXTS
+SUPPORTED_EXTS = IMAGE_EXTS | PDF_EXTS | VIDEO_EXTS | IFC_EXTS | DXF_EXTS | LANDXML_EXTS | XODR_EXTS | CITYGML_EXTS | GIS_EXTS | LIDAR_EXTS | GEOTIFF_EXTS | E57_EXTS | GPKG_EXTS | BCF_EXTS | ARCHIVE_EXTS | DWG_EXTS | RVT_EXTS | TEXT_EXTS
 
 
 def _collect_files(target: Path) -> list[Path]:
@@ -300,6 +302,22 @@ def batch_scrub_directory(
             else:
                 info = scrub_landxml_file(fp, dst, policy=pol)
             processed.append({"file": str(rel), "action": "scrub_landxml_survey", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
+        elif ext in XODR_EXTS or (ext == ".xml" and is_xodr_text(fp.read_bytes()[:4096].decode("utf-8", errors="ignore"))):
+            raw_t = fp.read_text(encoding="utf-8", errors="replace")
+            info = scrub_xodr_text(raw_t, filename=rel_posix, custom_entities=list(pol.custom_entities) if pol else None, reversible=use_vault)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(info["scrubbed_xodr"], encoding="utf-8")
+            if use_vault and "restore_map" in info:
+                bundle_files_map[rel_posix] = info["restore_map"]
+            processed.append({"file": str(rel), "action": "scrub_opendrive_xodr", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
+        elif ext in CITYGML_EXTS or (ext == ".xml" and is_citygml_text(fp.read_bytes()[:8192].decode("utf-8", errors="ignore"))):
+            raw_t = fp.read_text(encoding="utf-8", errors="replace")
+            info = scrub_citygml_text(raw_t, filename=rel_posix, custom_entities=list(pol.custom_entities) if pol else None, reversible=use_vault)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(info["scrubbed_citygml"], encoding="utf-8")
+            if use_vault and "restore_map" in info:
+                bundle_files_map[rel_posix] = info["restore_map"]
+            processed.append({"file": str(rel), "action": "scrub_citygml_3d", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
         elif ext in GIS_EXTS or (ext == ".json" and is_geojson_text(fp.read_text(encoding="utf-8", errors="ignore"))):
             if use_vault:
                 raw_b = fp.read_bytes()

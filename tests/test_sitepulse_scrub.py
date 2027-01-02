@@ -201,7 +201,7 @@ def test_eval_demo_and_mcp_stdio_subprocess() -> None:
     from sitepulse_scrub import __version__ as pkg_ver
     assert resps[0]["result"]["serverInfo"]["name"] == "sitepulse-guard-eval-mcp"
     assert resps[0]["result"]["serverInfo"]["version"] == pkg_ver
-    assert len(resps[1]["result"]["tools"]) == 20
+    assert len(resps[1]["result"]["tools"]) == 22
     assert resps[2]["result"]["structuredContent"]["verified_clean"] is True
     assert resps[3]["result"]["structuredContent"]["oracle_reference_score"] == 1.0
     # Unlicensed Pro call must return PRO_LICENSE_REQUIRED
@@ -1293,6 +1293,152 @@ def test_geopackage_gpkg_reversible_scrub_and_restore() -> None:
         assert rf["bit_exact_sha256_match"] is True and p_res.read_bytes() == raw_gpkg
 
 
+def test_opendrive_xodr_reversible_scrub_and_restore() -> None:
+    from sitepulse_scrub.xodr_scrubber import audit_xodr_text, is_xodr_text, restore_xodr_text, scrub_xodr_text
+    from sitepulse_scrub.restore_vault import restore_file
+
+    # Mode 1: Non-zero <offset> + <geoReference> (leaves clothoid/spiral geometry 100% untouched!)
+    xodr_m1 = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<OpenDRIVE>\n'
+        '  <!-- Exported by jane.doe@apexcivil.com from C:\\Users\\jsmith\\I5_Corridor.xodr -->\n'
+        '  <header revMajor="1" revMinor="7" name="I-5 Pier 7 AV Corridor" vendor="Apex Civil RoadRunner" date="2027-01-01T08:30:00" north="4181500.0" south="4181200.0" east="551400.0" west="551100.0">\n'
+        '    <geoReference><![CDATA[+proj=utm +zone=10 +datum=NAD83 +units=m +no_defs]]></geoReference>\n'
+        '    <offset x="551100.25" y="4181200.50" z="18.45" hdg="0.0"/>\n'
+        '  </header>\n'
+        '  <road name="I-5 Northbound Express" length="240.0" id="1" junction="-1">\n'
+        '    <planView>\n'
+        '      <geometry s="0.0" x="0.0" y="0.0" hdg="0.5236" length="120.0"><line/></geometry>\n'
+        '      <geometry s="120.0" x="103.9230" y="60.0" hdg="0.5236" length="120.0"><spiral curvStart="0.0" curvEnd="0.0025"/></geometry>\n'
+        '    </planView>\n'
+        '    <userData code="author" value="jane.doe@apexcivil.com"/>\n'
+        '  </road>\n'
+        '  <junction id="10" name="Harbor Interchange"/>\n'
+        '  <include file="C:\\Users\\jsmith\\signals.xodr"/>\n'
+        '</OpenDRIVE>\n'
+    )
+    assert is_xodr_text(xodr_m1)
+    pre1 = audit_xodr_text(xodr_m1, custom_entities=["Apex Civil"])
+    assert pre1["verified_clean"] is False and pre1["finding_count"] >= 7, pre1
+
+    r1 = scrub_xodr_text(xodr_m1, custom_entities=["Apex Civil"], reversible=True)
+    assert r1["verified_clean"] is True and r1["coordinate_mode"] == "offset_zero", r1
+    sc1 = r1["scrubbed_xodr"]
+    assert "551100.25" not in sc1 and "4181200.50" not in sc1 and "+proj=utm" not in sc1
+    assert "jane.doe@apexcivil.com" not in sc1 and "I-5 Northbound Express" not in sc1 and "Apex Civil" not in sc1
+    assert '<spiral curvStart="0.0" curvEnd="0.0025"/>' in sc1 and 'x="103.9230" y="60.0"' in sc1 and 'z="18.45"' in sc1
+
+    # Bit-exact restore on unmodified file
+    rs1 = restore_xodr_text(sc1, r1["restore_map"])
+    assert rs1["bit_exact_sha256_match"] is True and rs1["restored_xodr"] == xodr_m1
+
+    # Live XML restore on AI-edited file (AI adds a speed limit note comment)
+    ai_edit1 = sc1.replace("</road>", "    <!-- AI speed limit check: 100 km/h -->\n  </road>")
+    rs1_live = restore_xodr_text(ai_edit1, r1["restore_map"])
+    assert rs1_live["mode"] == "live_xml_geometric_restore"
+    assert 'x="551100.25" y="4181200.50"' in rs1_live["restored_xodr"]
+    assert "+proj=utm +zone=10" in rs1_live["restored_xodr"]
+    assert "I-5 Northbound Express" in rs1_live["restored_xodr"]
+    assert "AI speed limit check: 100 km/h" in rs1_live["restored_xodr"]
+
+    # Mode 2: World coords directly inside <planView><geometry> (no <offset>)
+    xodr_m2 = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<OpenDRIVE>\n'
+        '  <header revMajor="1" revMinor="6" name="DOT Route 99" vendor="SUMO Netconvert" date="2027-01-01" north="4181320.5" south="4181200.5" east="551220.25" west="551100.25">\n'
+        '    <geoReference><![CDATA[EPSG:26910]]></geoReference>\n'
+        '  </header>\n'
+        '  <road name="Route 99 Segment A" length="150.0" id="1" junction="-1">\n'
+        '    <planView>\n'
+        '      <geometry s="0.0" x="551100.25" y="4181200.50" hdg="0.35" length="100.0"><line/></geometry>\n'
+        '      <geometry s="100.0" x="551220.25" y="4181245.50" hdg="0.35" length="50.0"><arc curvature="0.0012"/></geometry>\n'
+        '    </planView>\n'
+        '  </road>\n'
+        '</OpenDRIVE>\n'
+    )
+    r2 = scrub_xodr_text(xodr_m2, reversible=True)
+    assert r2["verified_clean"] is True and r2["coordinate_mode"] == "geometry_shift", r2
+    assert 'x="0.000000" y="0.000000"' in r2["scrubbed_xodr"]
+    assert 'x="120.000000" y="45.000000"' in r2["scrubbed_xodr"]
+    assert '<arc curvature="0.0012"/>' in r2["scrubbed_xodr"]
+    ai_edit2 = r2["scrubbed_xodr"].replace("</road>", "    <!-- AI lane audit OK -->\n  </road>")
+    rs2_live = restore_xodr_text(ai_edit2, r2["restore_map"])
+    assert 'x="551100.250000" y="4181200.500000"' in rs2_live["restored_xodr"]
+    assert 'x="551220.250000" y="4181245.500000"' in rs2_live["restored_xodr"]
+    assert "Route 99 Segment A" in rs2_live["restored_xodr"]
+
+    with tempfile.TemporaryDirectory() as td:
+        p_cln, p_map, p_res = Path(td) / "clean.xodr", Path(td) / "vault.json", Path(td) / "restored.xodr"
+        p_cln.write_text(sc1, encoding="utf-8")
+        assert audit_file(p_cln)["asset_type"] == "xodr" and audit_file(p_cln)["clean"] is True
+        p_map.write_text(json.dumps(r1["restore_map"]), encoding="utf-8")
+        rf = restore_file(p_cln, p_map, p_res)
+        assert rf["bit_exact_sha256_match"] is True and p_res.read_text(encoding="utf-8") == xodr_m1
+
+
+def test_citygml_3d_reversible_scrub_and_restore() -> None:
+    from sitepulse_scrub.citygml_scrubber import audit_citygml_text, is_citygml_text, restore_citygml_text, scrub_citygml_text
+    from sitepulse_scrub.restore_vault import restore_file
+
+    # CityGML 2.0 + 3.0 hybrid sample: projected EPSG:25832 3D building with xAL address & generic attributes
+    gml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<core:CityModel xmlns:core="http://www.opengis.net/citygml/2.0" xmlns:bldg="http://www.opengis.net/citygml/building/2.0" xmlns:gml="http://www.opengis.net/gml" xmlns:xAL="urn:oasis:names:tc:ciq:xsdschema:xAL:2.0" xmlns:gen="http://www.opengis.net/citygml/generics/2.0">\n'
+        '  <gml:boundedBy>\n'
+        '    <gml:Envelope srsName="urn:ogc:def:crs:EPSG::25832" srsDimension="3">\n'
+        '      <gml:lowerCorner>551100.25 4181200.50 18.45</gml:lowerCorner>\n'
+        '      <gml:upperCorner>551140.25 4181230.50 42.10</gml:upperCorner>\n'
+        '    </gml:Envelope>\n'
+        '  </gml:boundedBy>\n'
+        '  <core:cityObjectMember>\n'
+        '    <bldg:Building gml:id="BLDG_001">\n'
+        '      <gen:stringAttribute name="owner"><gen:value>Pacific Port Holdings LLC</gen:value></gen:stringAttribute>\n'
+        '      <gen:stringAttribute name="parcelId"><gen:value>APN-042-118-09</gen:value></gen:stringAttribute>\n'
+        '      <gen:stringAttribute name="roofType"><gen:value>flat</gen:value></gen:stringAttribute>\n'
+        '      <gen:StringAttribute><gen:name>surveyorEmail</gen:name><gen:value>jane.doe@apexcivil.com</gen:value></gen:StringAttribute>\n'
+        '      <bldg:lod2Solid>\n'
+        '        <gml:LinearRing><gml:posList srsDimension="3">551100.25 4181200.50 18.45 551140.25 4181200.50 18.45 551140.25 4181230.50 42.10 551100.25 4181200.50 18.45</gml:posList></gml:LinearRing>\n'
+        '      </bldg:lod2Solid>\n'
+        '      <bldg:address><core:Address><core:xalAddress><xAL:AddressDetails><xAL:Country><xAL:Locality><xAL:LocalityName>San Francisco</xAL:LocalityName><xAL:Thoroughfare><xAL:ThoroughfareName>Harbor Boulevard</xAL:ThoroughfareName><xAL:ThoroughfareNumber>450</xAL:ThoroughfareNumber></xAL:Thoroughfare><xAL:PostalCode><xAL:PostalCodeNumber>94105</xAL:PostalCodeNumber></xAL:PostalCode></xAL:Locality></xAL:Country></xAL:AddressDetails></core:xalAddress></core:Address></bldg:address>\n'
+        '    </bldg:Building>\n'
+        '  </core:cityObjectMember>\n'
+        '</core:CityModel>\n'
+    )
+    assert is_citygml_text(gml)
+    pre = audit_citygml_text(gml, custom_entities=["Pacific Port Holdings"])
+    assert pre["verified_clean"] is False and pre["finding_count"] >= 5, pre
+
+    res = scrub_citygml_text(gml, custom_entities=["Pacific Port Holdings"], reversible=True)
+    assert res["verified_clean"] is True and res["coordinate_shift_applied"] is True, res
+    sc = res["scrubbed_citygml"]
+    assert "EPSG::25832" not in sc and "551100.25" not in sc and "4181200.50" not in sc
+    assert "Pacific Port Holdings" not in sc and "APN-042-118-09" not in sc and "Harbor Boulevard" not in sc and "jane.doe@apexcivil.com" not in sc
+    # Z elevations (18.4500, 42.1000), relative delta (40.0000, 30.0000), non-sensitive roofType, and all XML namespace prefixes 100% preserved!
+    assert "0.0000 0.0000 18.4500 40.0000 0.0000 18.4500 40.0000 30.0000 42.1000" in sc
+    assert "<gen:value>flat</gen:value>" in sc and "<core:CityModel" in sc and "<bldg:Building" in sc
+
+    # Bit-exact restore on unmodified file
+    rs = restore_citygml_text(sc, res["restore_map"])
+    assert rs["bit_exact_sha256_match"] is True and rs["restored_citygml"] == gml
+
+    # Live XML restore after AI adds solar potential analysis attribute
+    ai_edit = sc.replace("</bldg:Building>", "      <!-- AI solar potential: 42.8 MWh/yr -->\n    </bldg:Building>")
+    rs_live = restore_citygml_text(ai_edit, res["restore_map"])
+    assert rs_live["mode"] == "live_xml_geometric_restore"
+    assert "urn:ogc:def:crs:EPSG::25832" in rs_live["restored_citygml"]
+    assert "551100.2500 4181200.5000 18.4500 551140.2500 4181200.5000 18.4500 551140.2500 4181230.5000 42.1000" in rs_live["restored_citygml"]
+    assert "Pacific Port Holdings LLC" in rs_live["restored_citygml"] and "Harbor Boulevard" in rs_live["restored_citygml"]
+    assert "AI solar potential: 42.8 MWh/yr" in rs_live["restored_citygml"]
+
+    with tempfile.TemporaryDirectory() as td:
+        p_cln, p_map, p_res = Path(td) / "clean.gml", Path(td) / "vault.json", Path(td) / "restored.gml"
+        p_cln.write_text(sc, encoding="utf-8")
+        assert audit_file(p_cln)["asset_type"] == "citygml" and audit_file(p_cln)["clean"] is True
+        p_map.write_text(json.dumps(res["restore_map"]), encoding="utf-8")
+        rf = restore_file(p_cln, p_map, p_res)
+        assert rf["bit_exact_sha256_match"] is True and p_res.read_text(encoding="utf-8") == gml
+
+
 def test_package_zero_leak_18_rules() -> None:
     hits = []
     for p in PKG_ROOT.rglob("*"):
@@ -1330,6 +1476,8 @@ if __name__ == "__main__":
         test_geotiff_raster_reversible_scrub_and_restore,
         test_e57_terrestrial_lidar_reversible_scrub_and_restore,
         test_geopackage_gpkg_reversible_scrub_and_restore,
+        test_opendrive_xodr_reversible_scrub_and_restore,
+        test_citygml_3d_reversible_scrub_and_restore,
         test_package_zero_leak_18_rules,
     ]
     for fn in tests:

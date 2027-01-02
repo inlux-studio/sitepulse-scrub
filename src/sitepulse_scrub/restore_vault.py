@@ -1610,6 +1610,20 @@ def restore_file(
             dst.write_text(res["restored_landxml"], encoding="utf-8")
             out = dict(res)
             out.pop("restored_landxml", None)
+        elif ext == ".xodr" or rmap.get("format") == "xodr" or (ext == ".xml" and "<OpenDRIVE" in raw_txt[:4096]):
+            from .xodr_scrubber import restore_xodr_text
+            fmap = (rmap.get("files") or {}).get(src.name) or rmap
+            res = restore_xodr_text(raw_txt, fmap, filename=src.name)
+            dst.write_bytes(res["restored_xodr"].encode("utf-8"))
+            out = dict(res)
+            out.pop("restored_xodr", None)
+        elif ext in {".gml", ".citygml"} or rmap.get("format") == "citygml" or (ext == ".xml" and "CityModel" in raw_txt[:8192]):
+            from .citygml_scrubber import restore_citygml_text
+            fmap = (rmap.get("files") or {}).get(src.name) or rmap
+            res = restore_citygml_text(raw_txt, fmap, filename=src.name)
+            dst.write_bytes(res["restored_citygml"].encode("utf-8"))
+            out = dict(res)
+            out.pop("restored_citygml", None)
         elif ext == ".dxf":
             res = restore_dxf_text(raw_txt, rmap, filename=src.name)
             dst.write_text(res["restored_dxf"], encoding="utf-8")

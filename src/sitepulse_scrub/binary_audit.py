@@ -15,6 +15,7 @@ from typing import Any
 
 from .bcf_scrubber import audit_bcf_zip_bytes, is_bcf_zip_bytes
 from .cad_binary_audit import inspect_dwg_binary, inspect_rvt_binary
+from .citygml_scrubber import audit_citygml_text, is_citygml_text
 from .dxf_scrubber import audit_dxf_text
 from .e57_scrubber import audit_e57_bytes, is_e57_bytes
 from .geojson_scrubber import audit_gis_text, audit_kmz_bytes, is_geojson_text, is_kml_text, is_kmz_bytes
@@ -26,6 +27,7 @@ from .lidar_scrubber import audit_las_bytes, is_las_bytes
 from .rules import ScrubPolicy
 from .shapefile_scrubber import audit_shapefile_zip_bytes, is_shapefile_zip_bytes
 from .text_scrubber import audit_text_leaks
+from .xodr_scrubber import audit_xodr_text, is_xodr_text
 
 IMAGE_EXTS = {".jpg", ".jpeg"}
 PDF_EXTS = {".pdf"}
@@ -38,6 +40,8 @@ LIDAR_EXTS = {".las", ".laz"}
 GEOTIFF_EXTS = {".tif", ".tiff"}
 E57_EXTS = {".e57"}
 GPKG_EXTS = {".gpkg"}
+XODR_EXTS = {".xodr"}
+CITYGML_EXTS = {".gml", ".citygml"}
 BCF_EXTS = {".bcf", ".bcfzip"}
 ARCHIVE_EXTS = {".zip"}
 DWG_EXTS = {".dwg"}
@@ -237,6 +241,30 @@ def audit_file(path: str | Path, *, policy: ScrubPolicy | None = None) -> dict[s
         lxml_findings = audit_landxml_text(txt, policy=policy)
         result["findings"] = lxml_findings
         result["clean"] = len(lxml_findings) == 0
+        return result
+
+    if ext in XODR_EXTS or (ext == ".xml" and is_xodr_text(raw[:4096].decode("utf-8", errors="ignore"))):
+        ents = list(policy.custom_entities) if policy else None
+        txt = raw.decode("utf-8", errors="replace")
+        xodr_rep = audit_xodr_text(txt, filename=p.name, custom_entities=ents)
+        result["asset_type"] = "xodr"
+        result["findings"] = [
+            {"rule": f["category"], "severity": "error", "message": f["detail"]}
+            for f in xodr_rep["findings"]
+        ]
+        result["clean"] = xodr_rep["verified_clean"]
+        return result
+
+    if ext in CITYGML_EXTS or (ext == ".xml" and is_citygml_text(raw[:8192].decode("utf-8", errors="ignore"))):
+        ents = list(policy.custom_entities) if policy else None
+        txt = raw.decode("utf-8", errors="replace")
+        cg_rep = audit_citygml_text(txt, filename=p.name, custom_entities=ents)
+        result["asset_type"] = "citygml"
+        result["findings"] = [
+            {"rule": f["category"], "severity": "error", "message": f["detail"]}
+            for f in cg_rep["findings"]
+        ]
+        result["clean"] = cg_rep["verified_clean"]
         return result
 
     if ext == ".kmz" or (ext in GIS_EXTS and is_kmz_bytes(raw)):

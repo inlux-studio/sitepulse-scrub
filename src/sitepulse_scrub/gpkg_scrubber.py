@@ -523,9 +523,9 @@ def scrub_gpkg_bytes(
                     if tname in layer_new_bounds:
                         lb = layer_new_bounds[tname]
                         nminx, nmaxx, nminy, nmaxy = lb[0], lb[1], lb[2], lb[3]
-                    elif do_shift and minx is not None and miny is not None and maxx is not None and maxy is not None:
-                        nminx, nmaxx = float(minx) - ox, float(maxx) - ox
-                        nminy, nmaxy = float(miny) - oy, float(maxy) - oy
+                    elif shift_coordinates and minx is not None and miny is not None and maxx is not None and maxy is not None:
+                        nminx, nmaxx = 0.0, float(maxx) - float(minx)
+                        nminy, nmaxy = 0.0, float(maxy) - float(miny)
                     else:
                         nminx, nmaxx, nminy, nmaxy = minx, maxx, miny, maxy
                     nsrs = -1 if scrub_crs else srs_id
