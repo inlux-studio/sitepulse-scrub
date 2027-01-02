@@ -1601,6 +1601,16 @@ def restore_file(
         dst.write_bytes(res["restored_bytes"])
         out = dict(res)
         out.pop("restored_bytes", None)
+    elif ext in {".docx", ".xlsx"} or rmap.get("format") in {"docx", "xlsx"}:
+        from .office_scrubber import restore_docx_bytes, restore_xlsx_bytes
+        fmap = (rmap.get("files") or {}).get(src.name) or rmap
+        if ext == ".docx" or rmap.get("format") == "docx":
+            res = restore_docx_bytes(raw_bytes, fmap, filename=src.name)
+        else:
+            res = restore_xlsx_bytes(raw_bytes, fmap, filename=src.name)
+        dst.write_bytes(res["restored_bytes"])
+        out = dict(res)
+        out.pop("restored_bytes", None)
     elif ext == ".zip":
         from .shapefile_scrubber import is_shapefile_zip_bytes, restore_shapefile_zip_bytes
         if is_shapefile_zip_bytes(raw_bytes):

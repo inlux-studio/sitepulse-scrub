@@ -25,6 +25,7 @@ from .licensing import EDGE_VERIFY_URL, refresh_license_key, verify_license
 from .lidar_scrubber import scrub_las_file
 from .llm_proxy import create_reversible_proxy_server
 from .mcp_server import run_stdio_server
+from .office_scrubber import restore_office_file, scrub_office_file
 from .project_vault import (
     add_vault_terms,
     init_project_vault,
@@ -333,6 +334,20 @@ def main(argv: list[str] | None = None) -> int:
     p_cpdf.add_argument("--project-ref", default="")
     p_cpdf.add_argument("--vault-id", default="")
     p_cpdf.add_argument("--license-key", default=None)
+
+    # scrub-office & restore-office (.docx / .xlsx live-formula / .csv)
+    p_off = sub.add_parser("scrub-office", help="Zero-dep reversible scrub for Word (.docx), Excel (.xlsx — preserves 100% live formulas!) & CSV.")
+    p_off.add_argument("src", type=Path, help="Input .docx, .xlsx, or .csv file.")
+    p_off.add_argument("-o", "--out", type=Path, default=None, help="Output scrubbed file path.")
+    p_off.add_argument("--policy", type=Path, default=None)
+    p_off.add_argument("--entity", action="append", default=[], help="Custom company/client name to scrub.")
+    p_off.add_argument("--site", action="append", default=[], help="Custom project/site name to scrub.")
+    p_off.add_argument("--restore-map", type=Path, default=None, help="Local-only path to save sitepulse_restore_map.json.")
+
+    p_off_r = sub.add_parser("restore-office", help="Losslessly restore a scrubbed or AI-edited Word (.docx), Excel (.xlsx) or CSV using local restore map.")
+    p_off_r.add_argument("src", type=Path, help="Scrubbed or AI-modified .docx, .xlsx, or .csv file.")
+    p_off_r.add_argument("--map", dest="restore_map", type=Path, required=True, help="Path to local sitepulse_restore_map.json.")
+    p_off_r.add_argument("-o", "--out", type=Path, default=None, help="Output restored file path.")
 
     args = parser.parse_args(argv)
 
@@ -694,6 +709,30 @@ def main(argv: list[str] | None = None) -> int:
             )
             _dump(res)
             return 0
+
+        if args.cmd == "scrub-office":
+            pol = load_policy(args.policy)
+            if args.entity:
+                pol.custom_entities.extend(args.entity)
+            if args.site:
+                pol.custom_sites.extend(args.site)
+            res = scrub_office_file(
+                args.src,
+                args.out,
+                policy=pol,
+                reversible=True,
+                restore_map_path=args.restore_map,
+            )
+            out_meta = {k: v for k, v in res.items() if k != "restore_map"}
+            if not args.restore_map and res.get("restore_map"):
+                out_meta["token_count"] = len((res["restore_map"].get("tokens") or {}))
+            _dump(out_meta)
+            return 0 if res.get("ok") else 2
+
+        if args.cmd == "restore-office":
+            res = restore_office_file(args.src, args.out, args.restore_map)
+            _dump(res)
+            return 0 if res.get("ok") else 2
 
         if args.cmd == "watch":
             pol = load_policy(args.policy)

@@ -566,6 +566,44 @@ MCP_TOOLS: list[dict[str, Any]] = [
         },
         "annotations": {"title": "Generate Executive PDF Zero-Leak Certificate", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
+    {
+        "name": "scrub_office_document",
+        "description": (
+            "Zero-dependency reversible privacy scrubber for Word (.docx RFIs/specs/reports), Excel (.xlsx BOQs/takeoffs "
+            "— preserves 100% of live Excel formulas!) & CSV. Strips author/company docProps, handles Word split runs, "
+            "and emits a strictly local restore map for 1-click restoration after AI edits."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_path": {"type": "string", "description": "Local .docx, .xlsx, or .csv path."},
+                "dst_path": {"type": "string", "description": "Output scrubbed file path."},
+                "restore_map_path": {"type": "string", "description": "Optional local-only path for sitepulse_restore_map.json."},
+                "custom_entities": {"type": "array", "items": {"type": "string"}},
+                "custom_sites": {"type": "array", "items": {"type": "string"}},
+                "policy_path": {"type": "string"},
+            },
+            "required": ["src_path"],
+        },
+        "annotations": {"title": "Scrub Word .docx, Excel .xlsx (Live Formulas) & CSV", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "restore_office_document",
+        "description": (
+            "Losslessly restore a scrubbed or AI-modified Word (.docx), Excel (.xlsx — preserves 100% of live formulas) "
+            "or CSV back to real client/firm/project names using a local sitepulse_restore_map.json."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_path": {"type": "string", "description": "Scrubbed or AI-edited .docx, .xlsx, or .csv path."},
+                "dst_path": {"type": "string", "description": "Output restored file path."},
+                "restore_map_path": {"type": "string", "description": "Local path to sitepulse_restore_map.json."},
+            },
+            "required": ["src_path", "restore_map_path"],
+        },
+        "annotations": {"title": "Restore AI-Edited Word .docx / Excel .xlsx / CSV", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
 ]
 
 
@@ -1115,6 +1153,32 @@ class SitePulseMCPHandler:
                 if act == "restore_text":
                     return self._wrap(restore_text_with_vault(vp, str(args.get("text") or "")))
                 return self._wrap({"error": f"Unknown vault action: {act}"}, is_error=True)
+
+            if name == "scrub_office_document":
+                from .office_scrubber import scrub_office_file
+
+                pol = load_policy(args.get("policy_path"))
+                if args.get("custom_entities"):
+                    pol.custom_entities.extend(list(args["custom_entities"]))
+                if args.get("custom_sites"):
+                    pol.custom_sites.extend(list(args["custom_sites"]))
+                res = scrub_office_file(
+                    args["src_path"],
+                    args.get("dst_path"),
+                    policy=pol,
+                    reversible=True,
+                    restore_map_path=args.get("restore_map_path"),
+                )
+                out_meta = {k: v for k, v in res.items() if k != "restore_map"}
+                if res.get("restore_map"):
+                    out_meta["token_count"] = len((res["restore_map"].get("tokens") or {}))
+                return self._wrap(out_meta)
+
+            if name == "restore_office_document":
+                from .office_scrubber import restore_office_file
+
+                res = restore_office_file(args["src_path"], args.get("dst_path"), args["restore_map_path"])
+                return self._wrap(res)
 
             if name == "generate_compliance_certificate_pdf":
                 pol = load_policy(args.get("policy_path"))

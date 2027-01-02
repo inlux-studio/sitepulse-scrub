@@ -41,6 +41,21 @@ _PLOT_STAMP_TEXT_RE = re.compile(
     r"\b(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\d|3[01])/(?:19|20)?\d{2}\b)",
     re.IGNORECASE,
 )
+_COVER_SHEET_MARKER_RE = re.compile(
+    r"\b(?:COVER\s+SHEET|TITLE\s+SHEET|INDEX\s+OF\s+(?:DRAWINGS|SHEETS)|PROJECT\s+TITLE|"
+    r"CONSTRUCTION\s+PLANS|CONTRACT\s+PLANS|BID\s+SET|ISSUED\s+FOR\s+(?:BID|CONSTRUCTION|PERMIT)|"
+    r"PREPARED\s+FOR|SUBMITTED\s+TO|OWNER|CLIENT)\b|"
+    r"(?:\u5DE5\u7A0B\u540D\u7A31|\u4E3B\u8FA6\u6A5F\u95DC|\u8A2D\u8A08\u55AE\u4F4D|\u76E3\u9020\u55AE\u4F4D|\u627F\u652C\u5EE0\u5546|\u5C01\u9762|\u5716\u76EE\u9304|\u5DE5\u7A0B\u5716\u8AAA)",
+    re.IGNORECASE,
+)
+_COVER_ORG_OR_OWNER_RE = re.compile(
+    r"\b(?:CITY\s+OF|COUNTY\s+OF|STATE\s+OF|DEPARTMENT\s+OF|AUTHORITY|COMMISSION|"
+    r"WATER\s+DISTRICT|TRANSIT|PORT\s+OF|MUNICIPAL|CORPORATION|ASSOCIATES|PARTNERS|"
+    r"CONSULTANTS?|ENGINEERS?|ARCHITECTS?|CONSTRUCTORS?|BUILDERS?|CONTRACTORS?|LLC|INC\.?|LTD\.?|GMBH|P\.C\.|LLP)\b|"
+    r"(?:\u5E02\u653F\u5E9C|\u7E23\u653F\u5E9C|\u6C34\u5229\u8655|\u6C34\u5229\u5C40|\u5DE5\u52D9\u5C40|\u516C\u5712\u8655|"
+    r"\u5DE5\u7A0B\u9867\u554F|\u71DF\u9020|\u5EFA\u7BC9\u5E2B|\u6280\u5E2B\u4E8B\u52D9\u6240|\u80A1\u4EFD|\u5DE5\u7A0B\u540D\u7A31|\u696D\u4E3B|\u59D4\u8A17\u55AE\u4F4D)",
+    re.IGNORECASE,
+)
 
 
 def _clamp(x1: float, y1: float, x2: float, y2: float, w: int, h: int) -> list[int]:
@@ -432,9 +447,41 @@ def redact_cad_pdf(
                 for vx1, vy1, vx2, vy2 in vector_boxes
             ]
 
+            # v0.16 Cover-Sheet / Title-Page full-page identity & org scan (prevents giant centered owner/project leaks on Page 1!)
+            page_text_sample = ""
+            try:
+                page_text_sample = page.get_text("text") or ""
+            except Exception:
+                page_text_sample = ""
+            n_drawings_pg = 0
+            try:
+                n_drawings_pg = len(page.get_drawings())
+            except Exception:
+                n_drawings_pg = 0
+            is_cover_sheet = bool(
+                (page_idx == 0 and total_source_pages >= 2 and (n_drawings_pg < 220 or _COVER_SHEET_MARKER_RE.search(page_text_sample)))
+                or _COVER_SHEET_MARKER_RE.search(page_text_sample)
+            )
+            if is_cover_sheet and page_text_sample.strip():
+                try:
+                    pdict_cov = page.get_text("dict") or {}
+                    for blk in pdict_cov.get("blocks", []):
+                        if blk.get("type") != 0:
+                            continue
+                        for ln in blk.get("lines", []):
+                            spans = ln.get("spans", [])
+                            ltxt = " ".join(str(sp.get("text", "")).strip() for sp in spans if str(sp.get("text", "")).strip())
+                            if not ltxt or not ln.get("bbox"):
+                                continue
+                            lx0, ly0, lx1, ly1 = ln["bbox"]
+                            if _COVER_ORG_OR_OWNER_RE.search(ltxt) or _COVER_SHEET_MARKER_RE.search(ltxt):
+                                canvas_pii_boxes.append(_clamp(lx0 * zoom - 12, ly0 * zoom - 8, lx1 * zoom + 12, ly1 * zoom + 8, w, h))
+                except Exception:
+                    pass
+
             should_run_ocr = (
                 eff_ocr_mode == "always"
-                or (eff_ocr_mode == "auto" and raw_vector_words < 40)
+                or (eff_ocr_mode == "auto" and (raw_vector_words < 40 or (is_cover_sheet and raw_vector_words < 80)))
             )
             page_ocr_engine = _get_ocr_engine() if should_run_ocr else None
             page_ocr_boxes = 0
@@ -458,10 +505,15 @@ def redact_cad_pdf(
                         ys = [pt[1] / ocr_scale for pt in poly]
                         parsed_ocr.append((t, min(xs), min(ys), max(xs), max(ys)))
 
+                    if not is_cover_sheet and any(_COVER_SHEET_MARKER_RE.search(t) for t, *_ in parsed_ocr):
+                        is_cover_sheet = True
                     hit_indices: set[int] = set()
                     role_hdr_indices: list[int] = []
                     for oi, (t, _x1, _y1, _x2, _y2) in enumerate(parsed_ocr):
                         if _OCR_ROLE_HEADER_RE.search(t):
+                            role_hdr_indices.append(oi)
+                            hit_indices.add(oi)
+                        elif is_cover_sheet and (_COVER_ORG_OR_OWNER_RE.search(t) or _COVER_SHEET_MARKER_RE.search(t)):
                             role_hdr_indices.append(oi)
                             hit_indices.add(oi)
                         elif any(k in t.lower() for k in kw_lower) or any(rx.search(t) for _, rx, _ in text_rules):
@@ -566,6 +618,7 @@ def redact_cad_pdf(
                 "plot_stamps_redacted": len(plot_stamp_boxes),
                 "canvas_pii_redacted": len(canvas_pii_boxes),
                 "ocr_boxes_redacted": page_ocr_boxes,
+                "cover_sheet_detected": is_cover_sheet,
             })
 
         dst.parent.mkdir(parents=True, exist_ok=True)

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sitepulse-scrub"
-version = "0.15.0"
-description = "Zero-dependency 17-format AEC/AV/3D-City AI privacy scrubber, Persistent Project Vault, Swiss PDF Compliance Certificate & local LLM Proxy (CAD PDFs, OpenDRIVE, CityGML, E57, GeoPackage, LiDAR, GeoTIFF, Shapefile, BCF, DXF, IFC, LandXML, GeoJSON/KML/KMZ), Team policy inheritance & 24-tool MCP server by SitePulse by INLUX."
+version = "0.16.0"
+description = "Zero-dependency 20-format AEC/Office/AV/3D-City AI privacy scrubber, Word .docx & live-formula Excel .xlsx reversible vault, Multi-Page CAD Auto-OCR + Cover-Sheet scan, AI <=25MB Guard, JSON-safe SSE LLM Proxy & 26-tool MCP server by SitePulse by INLUX."
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.10"

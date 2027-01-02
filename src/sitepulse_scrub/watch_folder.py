@@ -35,6 +35,7 @@ from .binary_audit import (
     IMAGE_EXTS,
     LANDXML_EXTS,
     LIDAR_EXTS,
+    OFFICE_EXTS,
     PDF_EXTS,
     RVT_EXTS,
     TEXT_EXTS,
@@ -52,6 +53,7 @@ from .ifc_scrubber import scrub_ifc_file
 from .landxml_scrubber import scrub_landxml_file
 from .licensing import verify_license
 from .lidar_scrubber import scrub_las_file
+from .office_scrubber import scrub_csv_text, scrub_office_file
 from .project_vault import scrub_file_with_vault
 from .rules import ScrubPolicy
 from .shapefile_scrubber import is_shapefile_zip_bytes, scrub_shapefile_file
@@ -91,7 +93,8 @@ def run_environment_doctor(*, license_key: str | None = None, allow_network: boo
         "version": __version__,
         "python": sys.version.split()[0],
         "capabilities": {
-            "core_17_format_engine": "READY (zero external dependencies)",
+            "core_20_format_engine": "READY (zero external dependencies — incl. Word .docx, Excel .xlsx live-formula & CSV)",
+            "office_docx_xlsx_reversible": "READY (format-preserving .docx + live-formula-preserving .xlsx + .csv)",
             "cad_pdf_redactor": "READY (PyMuPDF + OpenCV + Pillow + NumPy · Page 1 Free Unwatermarked, Pro Multi-Page)" if cad_ready else 'MISSING -> run: pip install "sitepulse-scrub[ocr]"',
             "scanned_pdf_ocr": "READY (RapidOCR auto-triggered on scanned sheets)" if has_rapidocr else 'OPTIONAL -> run: pip install "sitepulse-scrub[ocr]"',
             "site_photo_yunet_dnn": (
@@ -196,7 +199,7 @@ def process_watch_folder_once(
         try:
             action = "scrubbed"
             extra_note = ""
-            if vault_path and ext in (TEXT_EXTS | IFC_EXTS | DXF_EXTS | LANDXML_EXTS | GIS_EXTS | XODR_EXTS | CITYGML_EXTS):
+            if vault_path and ext in (TEXT_EXTS | OFFICE_EXTS | IFC_EXTS | DXF_EXTS | LANDXML_EXTS | GIS_EXTS | XODR_EXTS | CITYGML_EXTS):
                 scrub_file_with_vault(vault_path, fp, dst, policy=pol)
                 action = "vault_scrubbed"
             elif ext in PDF_EXTS and redact_cad:
@@ -251,6 +254,9 @@ def process_watch_folder_once(
                 rep = audit_cad_binary_file(fp, policy=pol)
                 (dst.with_suffix(dst.suffix + ".audit.json")).write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
                 action = "binary_audited_only"
+            elif ext in OFFICE_EXTS or ext == ".csv":
+                scrub_office_file(fp, dst, policy=pol, reversible=bool(rmap_out), restore_map_path=rmap_out)
+                action = f"office_{ext.lstrip('.')}_scrubbed"
             elif ext in TEXT_EXTS:
                 scrub_text_file(fp, dst, policy=pol)
             else:
@@ -365,9 +371,18 @@ def generate_team_starter_kit(
         + "set \"PY_CMD=\"\r\n"
         "where py >nul 2>nul && set \"PY_CMD=py -3\"\r\n"
         "if not defined PY_CMD where python >nul 2>nul && set \"PY_CMD=python\"\r\n"
+        "if not defined PY_CMD if exist \"%LOCALAPPDATA%\\Programs\\Python\\Python312\\python.exe\" set \"PY_CMD=%LOCALAPPDATA%\\Programs\\Python\\Python312\\python.exe\"\r\n"
+        "if not defined PY_CMD if exist \"C:\\Python312\\python.exe\" set \"PY_CMD=C:\\Python312\\python.exe\"\r\n"
         "if not defined PY_CMD (\r\n"
-        "  echo [ERROR] Python 3.10+ not found. Install from https://www.python.org/downloads/ and check 'Add Python to PATH'.\r\n"
-        "  pause & exit /b 1\r\n"
+        "  echo [0/3] Python 3.12 not found. Attempting 1-click zero-admin install via Windows winget...\r\n"
+        "  where winget >nul 2>nul && winget install -e --id Python.Python.3.12 --scope user --silent --accept-package-agreements --accept-source-agreements\r\n"
+        "  if exist \"%LOCALAPPDATA%\\Programs\\Python\\Python312\\python.exe\" set \"PY_CMD=%LOCALAPPDATA%\\Programs\\Python\\Python312\\python.exe\"\r\n"
+        "  if not defined PY_CMD where py >nul 2>nul && set \"PY_CMD=py -3\"\r\n"
+        "  if not defined PY_CMD (\r\n"
+        "    echo [ACTION] Please install Python 3.12 once from https://www.python.org/downloads/ ^(check 'Add Python to PATH'^) and re-run.\r\n"
+        "    echo          Or use the 0-install Browser Studio right now: https://starter.sitepulsefoundry.com/#cad-redactor\r\n"
+        "    pause & exit /b 1\r\n"
+        "  )\r\n"
         ")\r\n"
         "if not exist \".sitepulse_venv\\Scripts\\python.exe\" (\r\n"
         "  echo [1/3] Creating isolated local runtime (.sitepulse_venv)...\r\n"
@@ -389,7 +404,7 @@ def generate_team_starter_kit(
         "echo [3/3] Running environment doctor & starting drop-folder watch...\r\n"
         "\"%VENV_PY%\" -m sitepulse_scrub doctor\r\n"
         "echo.\r\n"
-        "echo Free mode: Page 1 CAD PDFs (unwatermarked) + all 16 BIM/GIS/LiDAR/photo formats run free.\r\n"
+        "echo Free mode: Page 1 CAD PDFs (unwatermarked) + Word .docx / Excel .xlsx / CSV + all 16 BIM/GIS/LiDAR/photo formats run free.\r\n"
         "echo Pro/Team key: unlocks unlimited multi-page CAD PDFs (set SITEPULSE_LICENSE_KEY above).\r\n"
         "echo Drop files into: %CD%\\01_Raw_Drop_Here  -^>  AI-safe (^<=25MB) outputs in: %CD%\\02_Clean_For_AI\r\n"
         "echo Keep 99_Local_Restore_Maps_DO_NOT_UPLOAD strictly private on this machine.\r\n"
@@ -437,8 +452,17 @@ def generate_team_starter_kit(
         "cd /d \"%~dp0\"\r\n"
         "title SitePulse Guard - Local 127.0.0.1 Reversible LLM Proxy\r\n"
         + key_bat_line
-        + "if not exist \".sitepulse_venv\\Scripts\\python.exe\" (\r\n"
-        "  where py >nul 2>nul && (py -3 -m venv .sitepulse_venv) || (python -m venv .sitepulse_venv)\r\n"
+        + "set \"PY_CMD=\"\r\n"
+        "where py >nul 2>nul && set \"PY_CMD=py -3\"\r\n"
+        "if not defined PY_CMD where python >nul 2>nul && set \"PY_CMD=python\"\r\n"
+        "if not defined PY_CMD if exist \"%LOCALAPPDATA%\\Programs\\Python\\Python312\\python.exe\" set \"PY_CMD=%LOCALAPPDATA%\\Programs\\Python\\Python312\\python.exe\"\r\n"
+        "if not defined PY_CMD (\r\n"
+        "  echo [0/2] Python 3.12 not found. Attempting 1-click install via winget...\r\n"
+        "  where winget >nul 2>nul && winget install -e --id Python.Python.3.12 --scope user --silent --accept-package-agreements --accept-source-agreements\r\n"
+        "  if exist \"%LOCALAPPDATA%\\Programs\\Python\\Python312\\python.exe\" set \"PY_CMD=%LOCALAPPDATA%\\Programs\\Python\\Python312\\python.exe\"\r\n"
+        ")\r\n"
+        "if not exist \".sitepulse_venv\\Scripts\\python.exe\" (\r\n"
+        "  %PY_CMD% -m venv .sitepulse_venv\r\n"
         "  .sitepulse_venv\\Scripts\\python.exe -m pip install --upgrade \"sitepulse-scrub\"\r\n"
         ")\r\n"
         "if not exist \"99_Local_Restore_Maps_DO_NOT_UPLOAD\" mkdir \"99_Local_Restore_Maps_DO_NOT_UPLOAD\"\r\n"

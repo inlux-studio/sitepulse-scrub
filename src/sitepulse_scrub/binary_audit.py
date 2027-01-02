@@ -46,6 +46,7 @@ BCF_EXTS = {".bcf", ".bcfzip"}
 ARCHIVE_EXTS = {".zip"}
 DWG_EXTS = {".dwg"}
 RVT_EXTS = {".rvt", ".rfa", ".rte"}
+OFFICE_EXTS = {".docx", ".xlsx"}
 TEXT_EXTS = {".txt", ".md", ".json", ".jsonl", ".csv", ".tsv", ".yaml", ".yml", ".xml", ".log"}
 
 _PDF_TEXT_RE = re.compile(rb"\bBT\b[\x20-\x7e\r\n\t]{1,800}?\b(?:Tj|TJ)\b")

@@ -8,7 +8,7 @@
     {
       "registryType": "pypi",
       "identifier": "sitepulse-scrub",
-      "version": "0.15.0",
+      "version": "0.16.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

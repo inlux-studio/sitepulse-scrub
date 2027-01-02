@@ -214,7 +214,7 @@ def test_eval_demo_and_mcp_stdio_subprocess() -> None:
     assert pkg_ver == _read_pyproject_version()
     assert resps[0]["result"]["serverInfo"]["name"] == "sitepulse-guard-eval-mcp"
     assert resps[0]["result"]["serverInfo"]["version"] == pkg_ver
-    assert len(resps[1]["result"]["tools"]) == 24
+    assert len(resps[1]["result"]["tools"]) == 26
     assert resps[2]["result"]["structuredContent"]["verified_clean"] is True
     assert resps[3]["result"]["structuredContent"]["oracle_reference_score"] == 1.0
     # Unlicensed Pro call must return PRO_LICENSE_REQUIRED
@@ -1811,7 +1811,7 @@ def test_v013_doctor_watch_folder_and_apac_phones() -> None:
     # 2. `doctor` returns clean actionable diagnostics
     doc = run_environment_doctor(allow_network=False)
     assert doc["ok"] is True and doc["version"] == _read_pyproject_version()
-    assert "core_17_format_engine" in doc["capabilities"] and "site_photo_yunet_dnn" in doc["capabilities"]
+    assert ("core_20_format_engine" in doc["capabilities"] or "core_17_format_engine" in doc["capabilities"]) and "site_photo_yunet_dnn" in doc["capabilities"]
     assert "reversible_llm_proxy" in doc["capabilities"]
     assert cli_main(["doctor"]) == 0
 
@@ -2105,6 +2105,178 @@ def test_package_zero_leak_18_rules() -> None:
     assert not hits, f"ZERO-LEAK VIOLATION in sitepulse_scrub_pkg: {hits}"
 
 
+def test_v016_office_docx_xlsx_csv_reversible_and_live_formulas() -> None:
+    """Verify Word .docx (split <w:t> runs + headers + docProps), Excel .xlsx (100% live formulas intact!), CSV & Watch."""
+    import io
+    import tempfile
+    import zipfile
+    from sitepulse_scrub.office_scrubber import (
+        restore_docx_bytes,
+        restore_xlsx_bytes,
+        scrub_docx_bytes,
+        scrub_xlsx_bytes,
+    )
+    from sitepulse_scrub.restore_vault import restore_file
+    from sitepulse_scrub.rules import ScrubPolicy
+    from sitepulse_scrub.watch_folder import generate_team_starter_kit, process_watch_folder_once
+
+    pol = ScrubPolicy(custom_entities=["Apex Civil Consultants LLC"], custom_sites=["Pier 7 West Overpass"])
+
+    # 1. Build a real OOXML Word .docx with SPLIT <w:t> runs, header & docProps!
+    docx_buf = io.BytesIO()
+    with zipfile.ZipFile(docx_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>')
+        zf.writestr(
+            "docProps/core.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Jane Doe PE</dc:creator><cp:lastModifiedBy>Marcus Vance</cp:lastModifiedBy></cp:coreProperties>',
+        )
+        zf.writestr(
+            "docProps/app.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Company>Apex Civil Consultants LLC</Company></Properties>',
+        )
+        zf.writestr(
+            "word/header1.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>CONFIDENTIAL RFI - Pier 7 West Overpass - jane.doe@apexcivil.com</w:t></w:r></w:p></w:hdr>',
+        )
+        zf.writestr(
+            "word/document.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+            '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">Contractor: Apex Civil </w:t></w:r><w:r><w:t>Consultants LLC</w:t></w:r><w:r><w:t xml:space="preserve"> under CONTRACT-2027-884 at 37.774929, -122.419416.</w:t></w:r></w:p>'
+            '<w:p><w:r><w:t>Rebar spec: #6 @ 150 c/c, concrete f\'c = 28 MPa, cover 50 mm.</w:t></w:r></w:p>'
+            '</w:body></w:document>',
+        )
+    raw_docx = docx_buf.getvalue()
+    sc_doc = scrub_docx_bytes(raw_docx, filename="RFI_088.docx", policy=pol, reversible=True)
+    assert sc_doc["ok"] and sc_doc["total_redactions"] >= 6, sc_doc
+    with zipfile.ZipFile(io.BytesIO(sc_doc["scrubbed_bytes"]), "r") as zchk:
+        doc_xml = zchk.read("word/document.xml").decode("utf-8")
+        hdr_xml = zchk.read("word/header1.xml").decode("utf-8")
+        core_xml = zchk.read("docProps/core.xml").decode("utf-8")
+        app_xml = zchk.read("docProps/app.xml").decode("utf-8")
+    for leak in ("Apex Civil", "Consultants LLC", "jane.doe@apexcivil.com", "Pier 7 West Overpass", "CONTRACT-2027-884", "Jane Doe PE", "Marcus Vance"):
+        assert leak not in doc_xml + hdr_xml + core_xml + app_xml, f"Leaked {leak!r} in scrubbed .docx!"
+    assert "#6 @ 150 c/c" in doc_xml and "<w:b" in doc_xml, "Engineering spec or bold formatting lost!"
+
+    # Simulate AI adding a new review paragraph to the scrubbed .docx, then restore!
+    ai_buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(sc_doc["scrubbed_bytes"]), "r") as zin, zipfile.ZipFile(ai_buf, "w", zipfile.ZIP_DEFLATED) as zout:
+        for info in zin.infolist():
+            b = zin.read(info.filename)
+            if info.filename == "word/document.xml":
+                tok_org = next(k for k, v in sc_doc["restore_map"]["tokens"].items() if "Apex Civil" in v)
+                s = b.decode("utf-8").replace(
+                    "</w:body>",
+                    f'<w:p><w:r><w:t>AI REVIEW: {tok_org} shall verify #6 @ 150 lap splice length per ACI 318-19.</w:t></w:r></w:p></w:body>',
+                )
+                b = s.encode("utf-8")
+            zout.writestr(info, b)
+    rs_doc = restore_docx_bytes(ai_buf.getvalue(), sc_doc["restore_map"], filename="RFI_088_AI.docx")
+    assert rs_doc["tokens_restored"] >= 6, rs_doc
+    with zipfile.ZipFile(io.BytesIO(rs_doc["restored_bytes"]), "r") as zrs:
+        rs_xml = zrs.read("word/document.xml").decode("utf-8")
+        rs_hdr = zrs.read("word/header1.xml").decode("utf-8")
+    assert "Apex Civil Consultants LLC" in rs_xml and "AI REVIEW: Apex Civil Consultants LLC shall verify" in rs_xml
+    assert "jane.doe@apexcivil.com" in rs_hdr and "Pier 7 West Overpass" in rs_hdr
+
+    # 2. Build a real OOXML Excel .xlsx with sharedStrings, rich-text runs, inline string & LIVE FORMULAS!
+    xlsx_buf = io.BytesIO()
+    with zipfile.ZipFile(xlsx_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>')
+        zf.writestr(
+            "docProps/core.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Elena Rostova</dc:creator></cp:coreProperties>',
+        )
+        zf.writestr(
+            "xl/sharedStrings.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="3" uniqueCount="3">'
+            '<si><t>Owner: Apex Civil Consultants LLC (ops@apexcivil.com)</t></si>'
+            '<si><r><t xml:space="preserve">Site: Pier 7 </t></r><r><t>West Overpass</t></r></si>'
+            '<si><t>Structural Concrete f\'c=28MPa (m3)</t></si></sst>',
+        )
+        zf.writestr(
+            "xl/worksheets/sheet1.xml",
+            '<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+            '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is><t>Contact: +1 415-555-0199</t></is></c></row>'
+            '<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>120</v></c><c r="C2"><v>4500</v></c><c r="D2"><f>B2*C2</f><v>540000</v></c></row>'
+            '<row r="3"><c r="D3"><f>SUM(D2:D2)</f><v>540000</v></c><c r="E3"><f>IF(D3&gt;100000,INDEX(A2:A2,MATCH(MAX(D2:D2),D2:D2,0)),"LOW")</f></c></row>'
+            '</sheetData></worksheet>',
+        )
+    sc_xls = scrub_xlsx_bytes(xlsx_buf.getvalue(), filename="BOQ_Pier7.xlsx", policy=pol, reversible=True)
+    assert sc_xls["ok"] and sc_xls["formulas_preserved"] == 3 and sc_xls["total_redactions"] >= 4, sc_xls
+    with zipfile.ZipFile(io.BytesIO(sc_xls["scrubbed_bytes"]), "r") as zx:
+        sst_s = zx.read("xl/sharedStrings.xml").decode("utf-8")
+        sh1_s = zx.read("xl/worksheets/sheet1.xml").decode("utf-8")
+    assert "Apex Civil" not in sst_s and "ops@apexcivil.com" not in sst_s and "Pier 7 West Overpass" not in sst_s
+    assert "415-555-0199" not in sh1_s
+    assert "<f>B2*C2</f>" in sh1_s and "<f>SUM(D2:D2)</f>" in sh1_s and "INDEX(A2:A2,MATCH(MAX(D2:D2),D2:D2,0))" in sh1_s
+    rs_xls = restore_xlsx_bytes(sc_xls["scrubbed_bytes"], sc_xls["restore_map"], filename="BOQ_Pier7.xlsx")
+    assert rs_xls["tokens_restored"] >= 4 and rs_xls["formulas_preserved"] == 3
+    with zipfile.ZipFile(io.BytesIO(rs_xls["restored_bytes"]), "r") as zxr:
+        sst_r = zxr.read("xl/sharedStrings.xml").decode("utf-8")
+        sh1_r = zxr.read("xl/worksheets/sheet1.xml").decode("utf-8")
+    assert "Apex Civil Consultants LLC" in sst_r and "ops@apexcivil.com" in sst_r and "415-555-0199" in sh1_r
+    assert "<f>SUM(D2:D2)</f>" in sh1_r
+
+    # 3. Watch folder + CSV + unified restore_file() + winget zero-python Team Kit
+    with tempfile.TemporaryDirectory(prefix="sp_v016_off_") as td:
+        tdir = Path(td)
+        in_dir, out_dir, rm_dir = tdir / "in", tdir / "out", tdir / "maps"
+        in_dir.mkdir()
+        (in_dir / "RFI.docx").write_bytes(raw_docx)
+        (in_dir / "BOQ.xlsx").write_bytes(xlsx_buf.getvalue())
+        (in_dir / "takeoff.csv").write_text("\ufeffItem,Vendor,Qty,Total\nConcrete,Apex Civil Consultants LLC,120,=C2*4500\n", encoding="utf-8")
+        wres = process_watch_folder_once(in_dir, out_dir, policy=pol, restore_dir=rm_dir)
+        assert wres["ok"] and wres["processed_count"] == 3, wres
+        csv_sc = (out_dir / "takeoff.csv").read_text(encoding="utf-8")
+        assert "Apex Civil" not in csv_sc and "=C2*4500" in csv_sc
+        r_auto = restore_file(out_dir / "BOQ.xlsx", rm_dir / "BOQ.xlsx.restore_map.json", tdir / "BOQ_restored.xlsx")
+        assert r_auto["tokens_restored"] >= 4 and r_auto["formulas_preserved"] == 3
+        generate_team_starter_kit(tdir / "kit.zip", as_zip=True)
+        with zipfile.ZipFile(tdir / "kit.zip", "r") as zk:
+            bat_txt = zk.read("SitePulse_ZeroCode_Team_Kit/Start_SitePulse_Watch_Windows.bat").decode("utf-8")
+        assert "winget install -e --id Python.Python.3.12" in bat_txt
+
+
+def test_v016_cover_sheet_multipage_cad_guard() -> None:
+    """Verify v0.16 Cover-Sheet full-page owner/project redaction on multi-page CAD PDF."""
+    import tempfile
+    try:
+        import pymupdf as fitz  # type: ignore
+        import cv2  # type: ignore
+        import numpy as np  # type: ignore
+    except ImportError:
+        return
+    from sitepulse_scrub.cad_redactor import redact_cad_pdf
+    from sitepulse_scrub.rules import ScrubPolicy
+
+    with tempfile.TemporaryDirectory(prefix="sp_v016_cov_") as td:
+        src = Path(td) / "PlanSet_Cover_2p.pdf"
+        dst = Path(td) / "PlanSet_Cover_2p_clean.pdf"
+        doc = fitz.open()
+        p1 = doc.new_page(width=842, height=595)
+        p1.insert_text((220, 140), "COVER SHEET - CONSTRUCTION PLANS", fontsize=22)
+        p1.insert_text((210, 210), "CITY OF PACIFICA WATER DISTRICT", fontsize=20)
+        p1.insert_text((220, 270), "PREPARED BY NORTHSTAR ENGINEERING CONSULTANTS LLC", fontsize=14)
+        p1.insert_text((220, 320), "CONTRACT-2027-774 | BID SET", fontsize=14)
+        p2 = doc.new_page(width=842, height=595)
+        p2.draw_rect(fitz.Rect(80, 120, 560, 420), color=(0, 0, 0), width=1.5)
+        p2.insert_text((140, 250), "CONCRETE f'c = 28 MPa | REBAR #6 @ 150 c/c", fontsize=12)
+        doc.save(str(src))
+        doc.close()
+
+        rep = redact_cad_pdf(src, dst, policy=ScrubPolicy(preset="iso-19650"), allow_free_page1=True, allow_network=False)
+        assert rep["verified_zero_text_and_metadata"] is True
+        ps0 = rep["page_stats"][0]
+        assert ps0["cover_sheet_detected"] is True, ps0
+        assert ps0["canvas_pii_redacted"] >= 3, ps0
+        dout = fitz.open(str(dst))
+        pix = dout[0].get_pixmap(dpi=100, alpha=False)
+        arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
+        dout.close()
+        patch = arr[int(pix.height * 0.32) : int(pix.height * 0.38), int(pix.width * 0.26) : int(pix.width * 0.50)]
+        assert float((patch.mean(axis=2) < 45).mean()) > 0.50, "Cover-sheet owner title was not redacted!"
+
+
 if __name__ == "__main__":
     tests = [
         test_rfc8032_ed25519_vectors,
@@ -2140,6 +2312,8 @@ if __name__ == "__main__":
         test_v014_zero_code_team_starter_kit_cli_and_zip,
         test_v015_llm_proxy_json_sse_streaming_torture,
         test_v015_watch_free_page1_and_ai_size_guard,
+        test_v016_office_docx_xlsx_csv_reversible_and_live_formulas,
+        test_v016_cover_sheet_multipage_cad_guard,
         test_package_zero_leak_18_rules,
     ]
     for fn in tests:

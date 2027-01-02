@@ -11,7 +11,7 @@ from typing import Any
 
 from . import __version__
 from .bcf_scrubber import is_bcf_zip_bytes, scrub_bcf_zip_bytes
-from .binary_audit import ARCHIVE_EXTS, BCF_EXTS, CITYGML_EXTS, DWG_EXTS, DXF_EXTS, E57_EXTS, GEOTIFF_EXTS, GIS_EXTS, GPKG_EXTS, IFC_EXTS, IMAGE_EXTS, LANDXML_EXTS, LIDAR_EXTS, PDF_EXTS, RVT_EXTS, TEXT_EXTS, VIDEO_EXTS, XODR_EXTS, audit_file
+from .binary_audit import ARCHIVE_EXTS, BCF_EXTS, CITYGML_EXTS, DWG_EXTS, DXF_EXTS, E57_EXTS, GEOTIFF_EXTS, GIS_EXTS, GPKG_EXTS, IFC_EXTS, IMAGE_EXTS, LANDXML_EXTS, LIDAR_EXTS, OFFICE_EXTS, PDF_EXTS, RVT_EXTS, TEXT_EXTS, VIDEO_EXTS, XODR_EXTS, audit_file
 from .certificate_pdf import write_compliance_certificate_pdf
 from .citygml_scrubber import is_citygml_text, scrub_citygml_text
 from .dxf_scrubber import scrub_dxf_file
@@ -39,7 +39,7 @@ from .text_scrubber import scrub_text_file
 from .xodr_scrubber import is_xodr_text, scrub_xodr_text
 
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", ".venv", "node_modules"}
-SUPPORTED_EXTS = IMAGE_EXTS | PDF_EXTS | VIDEO_EXTS | IFC_EXTS | DXF_EXTS | LANDXML_EXTS | XODR_EXTS | CITYGML_EXTS | GIS_EXTS | LIDAR_EXTS | GEOTIFF_EXTS | E57_EXTS | GPKG_EXTS | BCF_EXTS | ARCHIVE_EXTS | DWG_EXTS | RVT_EXTS | TEXT_EXTS
+SUPPORTED_EXTS = IMAGE_EXTS | PDF_EXTS | VIDEO_EXTS | IFC_EXTS | DXF_EXTS | LANDXML_EXTS | XODR_EXTS | CITYGML_EXTS | GIS_EXTS | LIDAR_EXTS | GEOTIFF_EXTS | E57_EXTS | GPKG_EXTS | BCF_EXTS | ARCHIVE_EXTS | DWG_EXTS | RVT_EXTS | OFFICE_EXTS | TEXT_EXTS
 
 
 def _collect_files(target: Path) -> list[Path]:
@@ -374,6 +374,18 @@ def batch_scrub_directory(
             if use_vault and "restore_map" in info:
                 bundle_files_map[rel_posix] = info["restore_map"]
             processed.append({"file": str(rel), "action": "scrub_shapefile_gis", "ok": info["verified_clean"], "redactions": info["total_redactions"]})
+        elif ext in OFFICE_EXTS:
+            from .office_scrubber import scrub_docx_bytes, scrub_xlsx_bytes
+            raw_b = fp.read_bytes()
+            if ext == ".docx":
+                info = scrub_docx_bytes(raw_b, filename=rel_posix, policy=pol, reversible=use_vault, token_table=shared_table)
+            else:
+                info = scrub_xlsx_bytes(raw_b, filename=rel_posix, policy=pol, reversible=use_vault, token_table=shared_table)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(info["scrubbed_bytes"])
+            if use_vault and info.get("restore_map"):
+                bundle_files_map[rel_posix] = info["restore_map"]
+            processed.append({"file": str(rel), "action": f"scrub_office_{ext.lstrip('.')}", "ok": True, "redactions": info["total_redactions"]})
         elif ext in TEXT_EXTS:
             if use_vault:
                 raw_t = fp.read_text(encoding="utf-8", errors="replace")

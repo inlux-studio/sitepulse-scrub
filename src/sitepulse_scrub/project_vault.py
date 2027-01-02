@@ -377,6 +377,17 @@ def scrub_file_with_vault(
         rmap = dict(res.get("restore_map") or {})
         redactions = int(res.get("total_redactions", 0))
         fmt = "bcf"
+    elif ext in {".docx", ".xlsx"}:
+        from .office_scrubber import scrub_docx_bytes, scrub_xlsx_bytes
+        if ext == ".docx":
+            res = scrub_docx_bytes(raw_bytes, filename=src.name, policy=pol, reversible=True, token_table=tbl)
+            fmt = "docx"
+        else:
+            res = scrub_xlsx_bytes(raw_bytes, filename=src.name, policy=pol, reversible=True, token_table=tbl)
+            fmt = "xlsx"
+        scrubbed_bytes = res["scrubbed_bytes"]
+        rmap = dict(res.get("restore_map") or {})
+        redactions = int(res.get("total_redactions", 0))
     elif ext == ".zip" and is_shapefile_zip_bytes(raw_bytes):
         res = scrub_shapefile_zip_bytes(raw_bytes, policy=pol, filename=src.name, reversible=True)
         scrubbed_bytes = res["scrubbed_bytes"]
