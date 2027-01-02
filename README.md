@@ -1,4 +1,4 @@
-# `sitepulse-scrub` — SitePulse Guard & Eval by INLUX (`v0.13.0` / Platform `v5.0`)
+# `sitepulse-scrub` — SitePulse Guard & Eval by INLUX (`v0.14.0` / Platform `v5.1`)
 
 <!-- mcp-name: com.sitepulsefoundry.starter/sitepulse-guard-eval -->
 
@@ -23,7 +23,8 @@ Browse all 24 local / 19 edge tools, inspect schemas, verify security/quality sc
 - **Zero-Upload AutoCAD `.DXF` Redactor & XREF Path Scrubber (100% vector geometry intact)**: [https://starter.sitepulsefoundry.com/#dxf-scrubber](https://starter.sitepulsefoundry.com/#dxf-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/dxf-cad-redaction/))
 - **Zero-Upload Revit / ArchiCAD / Tekla `.IFC` BIM Scrubber (3D geometry 100% intact)**: [https://starter.sitepulsefoundry.com/#ifc-scrubber](https://starter.sitepulsefoundry.com/#ifc-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/bim-ifc-redaction/))
 - **Compliance Playbooks**: [CMMC & DOT Air-Gapped Redaction](https://starter.sitepulsefoundry.com/vs/cmmc-dot-cad-redaction/) · [EU AI Act & GDPR AEC Gate](https://starter.sitepulsefoundry.com/vs/eu-ai-act-aec-compliance/)
-- **NEW in v0.13.0 / v5.0 — Zero-Refund × True-Renewal × Sharp CAD Blueprint Release**: Seamless monthly subscription key auto-refresh (`sitepulse-scrub license refresh` + Edge KV `kid:`/`sub:` index + browser silent key swap so active `$29/$99` subscribers NEVER lock on Day 36), Sharp Lossless CAD Blueprint export (`--format png` & browser `/FlateDecode` lossless with streaming 30-page A1/ARCH D support & 0 JPEG halos), Multilingual Zero-Garble PDF Compliance Certificates (WinAnsi `/WinAnsiEncoding` for EU diacritics + embedded TrueType CJK subsets / 3x HiDPI Canvas for Japanese & Traditional Chinese — zero `????`), All-17-Format Hero Dropzone auto-routing, and bundled MIT OpenCV Zoo YuNet DNN (`face_detection_yunet_2023mar.onnx`) for hard-hat/side-profile site photos.
+- **NEW in v0.14.0 / v5.1 — Multilingual Browser Scan OCR × Live Before/After Wipe × Zero-Code Team Kit**: Self-hosted zero-upload browser Scan OCR expands to **EN / Deutsch (DE) / 日本語 (JP) / 繁體中文 (TW/HK)** (`0 KB` initial load, `0` external CDNs), live single-page Before/After Wipe comparator + multi-page sheet thumbnails, Page 1 clean unwatermarked free export, and 1-Click Zero-Code Team Watch & LLM Proxy Starter Kit (`sitepulse-scrub generate-kit` + browser ZIP generator with Win `.bat` + macOS `+x .command` + pre-filled `sitepulse_policy.json`).
+- **v0.13.0 / v5.0 — Zero-Refund × True-Renewal × Sharp CAD Blueprint Release**: Seamless monthly subscription key auto-refresh (`sitepulse-scrub license refresh` + Edge KV `kid:`/`sub:` index + browser silent key swap so active `$29/$99` subscribers NEVER lock on Day 36), Sharp Lossless CAD Blueprint export (`--format png` & browser `/FlateDecode` lossless with streaming 30-page A1/ARCH D support & 0 JPEG halos), Multilingual Zero-Garble PDF Compliance Certificates (WinAnsi `/WinAnsiEncoding` for EU diacritics + embedded TrueType CJK subsets / 3x HiDPI Canvas for Japanese & Traditional Chinese — zero `????`), All-17-Format Hero Dropzone auto-routing, and bundled MIT OpenCV Zoo YuNet DNN (`face_detection_yunet_2023mar.onnx`) for hard-hat/side-profile site photos.
 - **v0.11.0 / v4.6**: Persistent Cross-Session Project Vault (`sitepulse-scrub vault init/scrub/restore`, keeping identical `[ORG_01]` tokens and shared site `(0,0)` origin across months & all 17 formats), Swiss-Grid Executive PDF Zero-Leak Compliance Certificate (`sitepulse-scrub cert-pdf` & browser export), Team `extends` Policy Inheritance, Multilingual EN/DE/JP/CJK AEC rules, and Reusable Company CAD Title-Block Templates (`.spg-template.json`).
 - **v0.10.0 / v4.5 — Zero-Dependency ASAM OpenDRIVE (`.XODR` v1.4–1.8) HD Highway Map & OGC CityGML 2.0/3.0 (`.GML`) 3D City Digital Twin Scrubbers + Self-Hosted Browser WASM SQLite `.GPKG` Local Write & Restore (`<=100 MB`, 0 KB initial load)**: [OpenDRIVE .XODR Guide](https://starter.sitepulsefoundry.com/vs/opendrive-xodr-redaction/) · [CityGML 3D Guide](https://starter.sitepulsefoundry.com/vs/citygml-3d-city-redaction/) · [GeoPackage .GPKG WASM Guide](https://starter.sitepulsefoundry.com/vs/geopackage-gpkg-redaction/)
 - **v0.9.0 / v4.4 — Zero-Dependency ASTM E57 (`.E57`) Terrestrial LiDAR & OGC GeoPackage (`.GPKG` SQLite 3 + Native R-Tree) Reversible Scrubbers (Bit-Exact SHA-256 & AI-Edited Live Restore)**: [ASTM E57 Guide](https://starter.sitepulsefoundry.com/vs/e57-pointcloud-redaction/) · [GeoPackage .GPKG Guide](https://starter.sitepulsefoundry.com/vs/geopackage-gpkg-redaction/)
@@ -42,7 +43,9 @@ pip install "sitepulse-scrub[cad]"  # Full CAD PDF + Photo + 17-format bundle
 # Or zero-dependency 15-format core: pip install sitepulse-scrub
 sitepulse-scrub doctor
 # Or direct zero-dependency wheel mirror:
-# pip install https://starter.sitepulsefoundry.com/releases/sitepulse_scrub-0.13.0-py3-none-any.whl
+# pip install https://starter.sitepulsefoundry.com/releases/sitepulse_scrub-0.14.0-py3-none-any.whl
+# Generate double-click Windows (.bat) + macOS (.command) team drop-folder & proxy kit:
+sitepulse-scrub generate-kit -o SitePulse_ZeroCode_Team_Kit.zip --preset iso-19650
 
 sitepulse-scrub --version
 python -m sitepulse_scrub eval --demo

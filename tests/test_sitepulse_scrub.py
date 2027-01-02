@@ -1797,7 +1797,7 @@ def test_v013_doctor_watch_folder_and_apac_phones() -> None:
 
     # 2. `doctor` returns clean actionable diagnostics
     doc = run_environment_doctor(allow_network=False)
-    assert doc["ok"] is True and doc["version"] == "0.13.0"
+    assert doc["ok"] is True and doc["version"] == "0.14.0"
     assert "core_17_format_engine" in doc["capabilities"] and "site_photo_yunet_dnn" in doc["capabilities"]
     assert cli_main(["doctor"]) == 0
 
@@ -1826,6 +1826,51 @@ def test_v013_doctor_watch_folder_and_apac_phones() -> None:
         # Second pass skips unchanged files
         r2 = process_watch_folder_once(in_d, out_d, restore_dir=rm_d, allow_network=False)
         assert r2["processed_count"] == 0 and r2["skipped_unchanged"] == 2, r2
+
+
+def test_v014_zero_code_team_starter_kit_cli_and_zip() -> None:
+    """Verify v0.14.0 Zero-Code Team Watch & Proxy Starter Kit generator (Win .bat + macOS +x .command + policy JSON)."""
+    import zipfile
+    from sitepulse_scrub.cli import main as cli_main
+    from sitepulse_scrub.watch_folder import generate_team_starter_kit
+
+    with tempfile.TemporaryDirectory(prefix="sp_kit_v014_") as td:
+        zip_out = Path(td) / "SitePulse_ZeroCode_Team_Kit.zip"
+        rc = cli_main([
+            "generate-kit",
+            "-o", str(zip_out),
+            "--preset", "ansi-us",
+            "--entity", "Alpine Bridge Engineers GmbH",
+            "--site", "Pier 9 Crossing",
+            "--upstream", "https://api.anthropic.com",
+            "--port", "8799",
+        ])
+        assert rc == 0 and zip_out.is_file()
+        with zipfile.ZipFile(zip_out, "r") as zf:
+            names = set(zf.namelist())
+            assert "SitePulse_ZeroCode_Team_Kit/sitepulse_policy.json" in names
+            assert "SitePulse_ZeroCode_Team_Kit/Start_SitePulse_Watch_Windows.bat" in names
+            assert "SitePulse_ZeroCode_Team_Kit/Start_SitePulse_Watch_macOS.command" in names
+            assert "SitePulse_ZeroCode_Team_Kit/Start_SitePulse_LLM_Proxy_Windows.bat" in names
+            assert "SitePulse_ZeroCode_Team_Kit/Start_SitePulse_LLM_Proxy_macOS.command" in names
+            assert "SitePulse_ZeroCode_Team_Kit/README_2MIN_SETUP.txt" in names
+
+            pol = json.loads(zf.read("SitePulse_ZeroCode_Team_Kit/sitepulse_policy.json").decode("utf-8"))
+            assert pol["preset"] == "ansi-us"
+            assert "Alpine Bridge Engineers GmbH" in pol["custom_entities"]
+            assert "Pier 9 Crossing" in pol["custom_sites"]
+
+            bat_bytes = zf.read("SitePulse_ZeroCode_Team_Kit/Start_SitePulse_Watch_Windows.bat")
+            assert b"\r\n" in bat_bytes and b"sitepulse_scrub watch" in bat_bytes
+            sh_info = zf.getinfo("SitePulse_ZeroCode_Team_Kit/Start_SitePulse_Watch_macOS.command")
+            assert (sh_info.external_attr >> 16) & 0o111, "macOS .command must carry Unix +x permissions"
+            prx_sh = zf.read("SitePulse_ZeroCode_Team_Kit/Start_SitePulse_LLM_Proxy_macOS.command").decode("utf-8")
+            assert "https://api.anthropic.com" in prx_sh and "--port 8799" in prx_sh
+
+        # Also test directory mode
+        dir_out = Path(td) / "kit_dir"
+        res_dir = generate_team_starter_kit(dir_out, preset="iso-19650", custom_entities=["Test Corp"])
+        assert res_dir["ok"] is True and (dir_out / "sitepulse_policy.json").is_file()
 
 
 def test_package_zero_leak_18_rules() -> None:
@@ -1875,6 +1920,7 @@ if __name__ == "__main__":
         test_v012_subscription_renewal_refresh_and_cli,
         test_v012_yunet_bundled_model_present,
         test_v013_doctor_watch_folder_and_apac_phones,
+        test_v014_zero_code_team_starter_kit_cli_and_zip,
         test_package_zero_leak_18_rules,
     ]
     for fn in tests:

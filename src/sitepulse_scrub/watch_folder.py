@@ -13,6 +13,7 @@ import importlib.util
 import json
 import sys
 import time
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -303,3 +304,212 @@ def watch_folder_loop(
     except KeyboardInterrupt:
         pass
     return last_summary
+
+
+def generate_team_starter_kit(
+    out_path: str | Path,
+    *,
+    preset: str = "iso-19650",
+    custom_entities: list[str] | None = None,
+    custom_sites: list[str] | None = None,
+    ocr_mode: str = "auto",
+    proxy_upstream: str = "https://api.openai.com",
+    proxy_port: int = 8765,
+    license_key: str = "",
+    as_zip: bool = False,
+) -> dict[str, Any]:
+    """Generate a Zero-Code Team Watch & Reversible LLM Proxy Starter Kit (Win .bat + macOS .command + policy JSON)."""
+    entities = [s.strip() for s in (custom_entities or []) if s and s.strip()]
+    sites = [s.strip() for s in (custom_sites or []) if s and s.strip()]
+    key_clean = (license_key or "").strip()
+    policy_obj = {
+        "schema": "sitepulse-policy/1.0",
+        "preset": preset,
+        "custom_entities": entities or ["Apex Civil Consultants LLC"],
+        "custom_sites": sites or ["Pier 7 West Overpass"],
+        "custom_projects": [],
+        "scrub_dates": True,
+        "ocr_mode": ocr_mode,
+    }
+    policy_json = json.dumps(policy_obj, ensure_ascii=False, indent=2) + "\n"
+
+    key_bat_line = f'set "SITEPULSE_LICENSE_KEY={key_clean}"\r\n' if key_clean else 'rem Optional: set "SITEPULSE_LICENSE_KEY=SPG-PRO-..." for multi-page CAD PDF redaction\r\n'
+    key_sh_line = f'export SITEPULSE_LICENSE_KEY="{key_clean}"\n' if key_clean else '# Optional: export SITEPULSE_LICENSE_KEY="SPG-PRO-..." for multi-page CAD PDF redaction\n'
+
+    watch_bat = (
+        "@echo off\r\n"
+        "setlocal enabledelayedexpansion\r\n"
+        "cd /d \"%~dp0\"\r\n"
+        "title SitePulse Guard - Zero-Code Drop-Folder Auto-Scrubber\r\n"
+        "echo ============================================================\r\n"
+        "echo   SitePulse Guard v" + __version__ + " - Zero-Code Folder Auto-Scrubber\r\n"
+        "echo   0 Bytes Uploaded ^| Local Air-Gapped Privacy Engine\r\n"
+        "echo ============================================================\r\n"
+        + key_bat_line
+        + "set \"PY_CMD=\"\r\n"
+        "where py >nul 2>nul && set \"PY_CMD=py -3\"\r\n"
+        "if not defined PY_CMD where python >nul 2>nul && set \"PY_CMD=python\"\r\n"
+        "if not defined PY_CMD (\r\n"
+        "  echo [ERROR] Python 3.10+ not found. Install from https://www.python.org/downloads/ and check 'Add Python to PATH'.\r\n"
+        "  pause & exit /b 1\r\n"
+        ")\r\n"
+        "if not exist \".sitepulse_venv\\Scripts\\python.exe\" (\r\n"
+        "  echo [1/3] Creating isolated local runtime (.sitepulse_venv)...\r\n"
+        "  %PY_CMD% -m venv .sitepulse_venv\r\n"
+        ")\r\n"
+        "set \"VENV_PY=.sitepulse_venv\\Scripts\\python.exe\"\r\n"
+        "\"%VENV_PY%\" -c \"import sitepulse_scrub\" >nul 2>nul\r\n"
+        "if errorlevel 1 (\r\n"
+        "  echo [2/3] Installing sitepulse-scrub[cad] locally (one-time setup)...\r\n"
+        "  \"%VENV_PY%\" -m pip install --upgrade \"sitepulse-scrub[cad]\"\r\n"
+        ")\r\n"
+        "if not exist \"01_Raw_Drop_Here\" mkdir \"01_Raw_Drop_Here\"\r\n"
+        "if not exist \"02_Clean_For_AI\" mkdir \"02_Clean_For_AI\"\r\n"
+        "if not exist \"99_Local_Restore_Maps_DO_NOT_UPLOAD\" mkdir \"99_Local_Restore_Maps_DO_NOT_UPLOAD\"\r\n"
+        "echo [3/3] Running environment doctor & starting drop-folder watch...\r\n"
+        "\"%VENV_PY%\" -m sitepulse_scrub doctor\r\n"
+        "echo.\r\n"
+        "echo Drop CAD PDFs, DXF, IFC, LandXML, GIS, GeoPackage, LiDAR, or site photos into:\r\n"
+        "echo   %CD%\\01_Raw_Drop_Here\r\n"
+        "echo Clean 0-leak outputs appear automatically in:\r\n"
+        "echo   %CD%\\02_Clean_For_AI\r\n"
+        "echo Keep 99_Local_Restore_Maps_DO_NOT_UPLOAD strictly private on this machine.\r\n"
+        "echo Press Ctrl+C to stop.\r\n"
+        "\"%VENV_PY%\" -m sitepulse_scrub watch \"01_Raw_Drop_Here\" -o \"02_Clean_For_AI\" --policy \"sitepulse_policy.json\" --restore-dir \"99_Local_Restore_Maps_DO_NOT_UPLOAD\" --redact-cad --ocr-mode "
+        + ocr_mode
+        + "\r\n"
+        "pause\r\n"
+    )
+
+    watch_sh = (
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        'cd "$(dirname "$0")"\n'
+        'echo "============================================================"\n'
+        f'echo "  SitePulse Guard v{__version__} - Zero-Code Folder Auto-Scrubber"\n'
+        'echo "  0 Bytes Uploaded | Local Air-Gapped Privacy Engine"\n'
+        'echo "============================================================"\n'
+        + key_sh_line
+        + 'if ! command -v python3 >/dev/null 2>&1; then\n'
+        '  echo "[ERROR] python3 (3.10+) not found. Install from https://www.python.org/downloads/ or brew install python."\n'
+        '  exit 1\n'
+        'fi\n'
+        'if [ ! -x ".sitepulse_venv/bin/python" ]; then\n'
+        '  echo "[1/3] Creating isolated local runtime (.sitepulse_venv)..."\n'
+        '  python3 -m venv .sitepulse_venv\n'
+        'fi\n'
+        'if ! .sitepulse_venv/bin/python -c "import sitepulse_scrub" >/dev/null 2>&1; then\n'
+        '  echo "[2/3] Installing sitepulse-scrub[cad] locally (one-time setup)..."\n'
+        '  .sitepulse_venv/bin/python -m pip install --upgrade "sitepulse-scrub[cad]"\n'
+        'fi\n'
+        'mkdir -p 01_Raw_Drop_Here 02_Clean_For_AI 99_Local_Restore_Maps_DO_NOT_UPLOAD\n'
+        'echo "[3/3] Running environment doctor & starting drop-folder watch..."\n'
+        '.sitepulse_venv/bin/python -m sitepulse_scrub doctor\n'
+        'echo ""\n'
+        'echo "Drop CAD/BIM/GIS/photo files into: $(pwd)/01_Raw_Drop_Here"\n'
+        'echo "Clean 0-leak outputs appear in:    $(pwd)/02_Clean_For_AI"\n'
+        f'exec .sitepulse_venv/bin/python -m sitepulse_scrub watch "01_Raw_Drop_Here" -o "02_Clean_For_AI" --policy "sitepulse_policy.json" --restore-dir "99_Local_Restore_Maps_DO_NOT_UPLOAD" --redact-cad --ocr-mode {ocr_mode}\n'
+    )
+
+    proxy_bat = (
+        "@echo off\r\n"
+        "setlocal enabledelayedexpansion\r\n"
+        "cd /d \"%~dp0\"\r\n"
+        "title SitePulse Guard - Local 127.0.0.1 Reversible LLM Proxy\r\n"
+        + key_bat_line
+        + "if not exist \".sitepulse_venv\\Scripts\\python.exe\" (\r\n"
+        "  where py >nul 2>nul && (py -3 -m venv .sitepulse_venv) || (python -m venv .sitepulse_venv)\r\n"
+        "  .sitepulse_venv\\Scripts\\python.exe -m pip install --upgrade \"sitepulse-scrub\"\r\n"
+        ")\r\n"
+        "if not exist \"99_Local_Restore_Maps_DO_NOT_UPLOAD\" mkdir \"99_Local_Restore_Maps_DO_NOT_UPLOAD\"\r\n"
+        f"echo Point your AI tool to http://127.0.0.1:{proxy_port}/v1 (OpenAI) or http://127.0.0.1:{proxy_port} (Anthropic)\r\n"
+        f".sitepulse_venv\\Scripts\\python.exe -m sitepulse_scrub proxy --upstream \"{proxy_upstream}\" --host 127.0.0.1 --port {proxy_port} --policy \"sitepulse_policy.json\" --vault \"99_Local_Restore_Maps_DO_NOT_UPLOAD\\sitepulse_proxy_vault.json\"\r\n"
+        "pause\r\n"
+    )
+
+    proxy_sh = (
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        'cd "$(dirname "$0")"\n'
+        + key_sh_line
+        + 'if [ ! -x ".sitepulse_venv/bin/python" ]; then\n'
+        '  python3 -m venv .sitepulse_venv\n'
+        '  .sitepulse_venv/bin/python -m pip install --upgrade "sitepulse-scrub"\n'
+        'fi\n'
+        'mkdir -p 99_Local_Restore_Maps_DO_NOT_UPLOAD\n'
+        f'echo "Point your AI tool to http://127.0.0.1:{proxy_port}/v1 (OpenAI) or http://127.0.0.1:{proxy_port} (Anthropic)"\n'
+        f'exec .sitepulse_venv/bin/python -m sitepulse_scrub proxy --upstream "{proxy_upstream}" --host 127.0.0.1 --port {proxy_port} --policy "sitepulse_policy.json" --vault "99_Local_Restore_Maps_DO_NOT_UPLOAD/sitepulse_proxy_vault.json"\n'
+    )
+
+    readme_txt = (
+        f"SitePulse Guard v{__version__} - Zero-Code Team Watch & Reversible LLM Proxy Kit\n"
+        "==============================================================================\n\n"
+        "2-MINUTE SETUP (NO PYTHON COMMANDS NEEDED)\n"
+        "1. Unzip this folder onto your desktop or shared project drive.\n"
+        "2. Double-click:\n"
+        "   - Windows: Start_SitePulse_Watch_Windows.bat\n"
+        "   - macOS:   Start_SitePulse_Watch_macOS.command\n"
+        "3. Drop raw CAD PDFs, DXF, IFC, LandXML, GeoJSON/KML/KMZ, Shapefiles, BCF,\n"
+        "   LiDAR, GeoTIFF, E57, GeoPackage, OpenDRIVE, CityGML, or site photos into:\n"
+        "     01_Raw_Drop_Here/\n"
+        "   Clean 0-leak files appear automatically in:\n"
+        "     02_Clean_For_AI/\n"
+        "   Private restore maps stay strictly local in:\n"
+        "     99_Local_Restore_Maps_DO_NOT_UPLOAD/\n\n"
+        "OPTIONAL REVERSIBLE LLM PROXY (CLAUDE / CHATGPT / CURSOR)\n"
+        "Double-click Start_SitePulse_LLM_Proxy_Windows.bat or Start_SitePulse_LLM_Proxy_macOS.command.\n"
+        f"Local proxy endpoint: http://127.0.0.1:{proxy_port} -> {proxy_upstream}\n\n"
+        "UNLOCK MULTI-PAGE CAD PDF & PHOTO REDACTION\n"
+        "Paste your Ed25519 key ($19 Pass / $29 Pro / $99 Team) into SITEPULSE_LICENSE_KEY\n"
+        "inside the launcher script, or visit: https://starter.sitepulsefoundry.com/#licensing\n"
+    )
+
+    entries: list[tuple[str, bytes, bool]] = [
+        ("sitepulse_policy.json", policy_json.encode("utf-8"), False),
+        ("Start_SitePulse_Watch_Windows.bat", watch_bat.encode("utf-8"), False),
+        ("Start_SitePulse_Watch_macOS.command", watch_sh.encode("utf-8"), True),
+        ("Start_SitePulse_LLM_Proxy_Windows.bat", proxy_bat.encode("utf-8"), False),
+        ("Start_SitePulse_LLM_Proxy_macOS.command", proxy_sh.encode("utf-8"), True),
+        ("README_2MIN_SETUP.txt", readme_txt.encode("utf-8"), False),
+    ]
+
+    dest = Path(out_path)
+    if as_zip or dest.suffix.lower() == ".zip":
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for name, data, is_exec in entries:
+                zi = zipfile.ZipInfo(f"SitePulse_ZeroCode_Team_Kit/{name}")
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                zi.create_system = 3  # Unix permissions preserved on macOS/Linux
+                zi.external_attr = ((0o100755 if is_exec else 0o100644) << 16)
+                zf.writestr(zi, data)
+        return {
+            "ok": True,
+            "mode": "zip",
+            "output": str(dest),
+            "files": [f"SitePulse_ZeroCode_Team_Kit/{n}" for n, _, _ in entries],
+            "preset": preset,
+            "ocr_mode": ocr_mode,
+            "proxy_port": proxy_port,
+        }
+
+    dest.mkdir(parents=True, exist_ok=True)
+    written: list[str] = []
+    for name, data, is_exec in entries:
+        fp = dest / name
+        fp.write_bytes(data)
+        if is_exec:
+            try:
+                fp.chmod(0o755)
+            except Exception:
+                pass
+        written.append(str(fp))
+    return {
+        "ok": True,
+        "mode": "directory",
+        "output": str(dest),
+        "files": written,
+        "preset": preset,
+        "ocr_mode": ocr_mode,
+        "proxy_port": proxy_port,
+    }

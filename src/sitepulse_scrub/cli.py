@@ -45,7 +45,7 @@ from .restore_vault import (
 from .rules import CAD_LAYOUT_PRESETS, load_policy, sample_policy_template
 from .shapefile_scrubber import scrub_shapefile_file
 from .text_scrubber import scrub_text, scrub_text_file
-from .watch_folder import run_environment_doctor, watch_folder_loop
+from .watch_folder import generate_team_starter_kit, run_environment_doctor, watch_folder_loop
 from .xodr_scrubber import scrub_xodr_file
 
 
@@ -168,6 +168,18 @@ def main(argv: list[str] | None = None) -> int:
     p_wtc.add_argument("--interval", type=float, default=2.0, help="Polling interval in seconds (default 2.0).")
     p_wtc.add_argument("--once", action="store_true", help="Run a single pass and exit (ideal for CI/cron).")
     p_wtc.add_argument("--license-key", default=None)
+
+    # generate-kit (Zero-Code Team Watch & Proxy Starter Kit)
+    p_kit = sub.add_parser("generate-kit", help="Generate a Zero-Code Team Watch & LLM Proxy Starter Kit (Win .bat + macOS .command + sitepulse_policy.json).")
+    p_kit.add_argument("-o", "--out", type=Path, default=Path("SitePulse_ZeroCode_Team_Kit.zip"), help="Output .zip path or directory.")
+    p_kit.add_argument("--preset", choices=sorted(CAD_LAYOUT_PRESETS.keys()), default="iso-19650")
+    p_kit.add_argument("--entity", action="append", default=[], help="Custom company/agency name to pre-fill (repeatable).")
+    p_kit.add_argument("--site", action="append", default=[], help="Custom site/project name to pre-fill (repeatable).")
+    p_kit.add_argument("--ocr-mode", choices=["auto", "always", "off"], default="auto")
+    p_kit.add_argument("--upstream", default="https://api.openai.com")
+    p_kit.add_argument("--port", type=int, default=8765)
+    p_kit.add_argument("--license-key", default="")
+    p_kit.add_argument("--zip", action="store_true", dest="as_zip", help="Force ZIP output.")
 
     # redact-photo (Pro)
     p_pho = sub.add_parser("redact-photo", help="[Pro] Visually redact faces & signboards in a construction site photo.")
@@ -663,6 +675,21 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "doctor":
             _dump(run_environment_doctor(license_key=args.license_key, allow_network=args.online))
+            return 0
+
+        if args.cmd == "generate-kit":
+            res = generate_team_starter_kit(
+                args.out,
+                preset=args.preset,
+                custom_entities=args.entity,
+                custom_sites=args.site,
+                ocr_mode=args.ocr_mode,
+                proxy_upstream=args.upstream,
+                proxy_port=args.port,
+                license_key=args.license_key or "",
+                as_zip=args.as_zip,
+            )
+            _dump(res)
             return 0
 
         if args.cmd == "watch":
