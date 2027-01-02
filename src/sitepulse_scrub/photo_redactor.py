@@ -41,11 +41,15 @@ def _detect_faces_helmet_safe(bgr: Any, cv2: Any) -> tuple[list[list[int]], str]
     yunet_path = _find_yunet_onnx()
     if yunet_path is not None and hasattr(cv2, "FaceDetectorYN"):
         try:
-            det = cv2.FaceDetectorYN.create(str(yunet_path), "", (w, h), 0.55, 0.3, 5000)
+            # OpenCV Zoo YuNet DNN (MIT licensed, bundled 227 KB ONNX): high recall on hard-hat, masked & side-profile workers
+            det = cv2.FaceDetectorYN.create(str(yunet_path), "", (w, h), 0.45, 0.30, 5000)
+            det.setInputSize((w, h))
             _, faces = det.detect(bgr)
             if faces is not None:
                 for row in faces:
                     fx, fy, fw, fh = float(row[0]), float(row[1]), float(row[2]), float(row[3])
+                    if fw < 8 or fh < 8:
+                        continue
                     # Generous upper/lower padding covers hard-hat brow & chin/mask
                     face_boxes.append(_clamp_box(fx - 0.25 * fw, fy - 0.28 * fh, fx + 1.25 * fw, fy + 1.25 * fh, w, h))
             return face_boxes, "opencv_yunet_dnn"

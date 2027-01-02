@@ -28,6 +28,7 @@ DEFAULT_PUBLIC_KEY_HEX = "f14762a932b1b77429dfd08999f7df1e56583060d6508708b97d94
 # Polar.sh Merchant of Record Organization ID for INLUX
 POLAR_ORG_ID = "4bf851d9-7533-4fc5-966e-4d918b9160e2"
 POLAR_VALIDATE_URL = "https://api.polar.sh/v1/customer-portal/license-keys/validate"
+EDGE_VERIFY_URL = "https://starter.sitepulsefoundry.com/api/v1/license/verify"
 UPGRADE_URL = "https://starter.sitepulsefoundry.com/#licensing"
 
 SPG_KEY_RE = re.compile(r"^SPG-(PRO|TEAM)-(\d{8})-([0-9A-F]{8})-([A-Z2-7]{103})$")
@@ -60,6 +61,8 @@ class LicenseStatus:
     reason: str = "FREE_TIER"
     message: str = "Running SitePulse Guard OSS Free Core."
     upgrade_url: str = UPGRADE_URL
+    auto_refreshed: bool = False
+    refreshed_key: str = ""
 
     def allows(self, feature: str) -> bool:
         if feature in TEAM_FEATURES:
@@ -109,20 +112,38 @@ def _write_cache(data: dict[str, Any]) -> None:
         pass
 
 
-def resolve_license_key(explicit_key: str | None = None) -> str:
-    """Resolve license key from CLI arg, env var, or ~/.sitepulse/license.key."""
+def _license_key_file() -> Path:
+    return Path(os.environ.get("SITEPULSE_HOME", Path.home() / ".sitepulse")) / "license.key"
+
+
+def save_license_key(key: str) -> Path:
+    """Persist a verified license key to ~/.sitepulse/license.key (or $SITEPULSE_HOME/license.key)."""
+    kf = _license_key_file()
+    kf.parent.mkdir(parents=True, exist_ok=True)
+    kf.write_text(key.strip() + "\n", encoding="utf-8")
+    return kf
+
+
+def _resolve_license_key_with_source(explicit_key: str | None = None) -> tuple[str, str]:
     if explicit_key and explicit_key.strip():
-        return explicit_key.strip()
+        return explicit_key.strip(), "arg"
     env_key = os.environ.get("SITEPULSE_LICENSE_KEY", "").strip()
     if env_key:
-        return env_key
-    key_file = Path(os.environ.get("SITEPULSE_HOME", Path.home() / ".sitepulse")) / "license.key"
+        return env_key, "env"
+    key_file = _license_key_file()
     if key_file.is_file():
         try:
-            return key_file.read_text(encoding="utf-8").strip()
+            txt = key_file.read_text(encoding="utf-8").strip()
+            if txt:
+                return txt, "file"
         except Exception:
-            return ""
-    return ""
+            return "", "none"
+    return "", "none"
+
+
+def resolve_license_key(explicit_key: str | None = None) -> str:
+    """Resolve license key from CLI arg, env var, or ~/.sitepulse/license.key."""
+    return _resolve_license_key_with_source(explicit_key)[0]
 
 
 def _verify_offline_ed25519(
@@ -324,15 +345,131 @@ def _verify_polar_native(raw_key: str, *, allow_network: bool = True) -> License
     )
 
 
+def _fetch_edge_refresh(raw_key: str, *, verify_url: str = EDGE_VERIFY_URL, timeout: float = 6.0) -> dict[str, Any]:
+    body = json.dumps({"license_key": raw_key}).encode("utf-8")
+    req = urllib.request.Request(
+        verify_url,
+        data=body,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "sitepulse-scrub/0.12.0",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        if resp.status != 200:
+            raise RuntimeError(f"HTTP {resp.status}")
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def refresh_license_key(
+    license_key: str | None = None,
+    *,
+    verify_url: str = EDGE_VERIFY_URL,
+    save_to_disk: bool = True,
+    public_key_hex: str = DEFAULT_PUBLIC_KEY_HEX,
+    today: date | None = None,
+) -> dict[str, Any]:
+    """Query SitePulse Edge to rotate an expiring or renewed monthly subscription Ed25519 key.
+
+    Cryptographically verifies any returned `refreshed_ed25519_key` locally against the embedded
+    Ed25519 public key before trusting or persisting it to `~/.sitepulse/license.key`.
+    """
+    raw_in, source = _resolve_license_key_with_source(license_key)
+    raw = raw_in.upper()
+    if not raw:
+        return {
+            "ok": False,
+            "refreshed": False,
+            "reason": "NO_LICENSE_KEY",
+            "message": f"No license key found in --key, SITEPULSE_LICENSE_KEY, or {_license_key_file()}.",
+        }
+    local_before = verify_license(raw, allow_network=False, public_key_hex=public_key_hex, today=today)
+    try:
+        edge_resp = _fetch_edge_refresh(raw, verify_url=verify_url)
+    except Exception as exc:
+        return {
+            "ok": local_before.valid,
+            "refreshed": False,
+            "source": source,
+            "tier": local_before.tier,
+            "key_id": local_before.key_id,
+            "expires_at": local_before.expires_at,
+            "days_remaining": local_before.days_remaining,
+            "reason": "EDGE_UNREACHABLE",
+            "message": f"Could not reach license refresh endpoint ({type(exc).__name__}); local status={local_before.reason}.",
+        }
+
+    new_key = str(edge_resp.get("refreshed_ed25519_key") or "").strip().upper()
+    if new_key and new_key.startswith("SPG-"):
+        verified_new = _verify_offline_ed25519(new_key, public_key_hex=public_key_hex, today=today)
+        if not verified_new.valid:
+            return {
+                "ok": False,
+                "refreshed": False,
+                "reason": "REFRESHED_KEY_SIGNATURE_INVALID",
+                "message": "Refreshed key returned by server failed local Ed25519 signature verification.",
+            }
+        saved_path = str(save_license_key(new_key)) if save_to_disk else ""
+        return {
+            "ok": True,
+            "refreshed": True,
+            "source": source,
+            "old_key_id": local_before.key_id,
+            "new_key_id": verified_new.key_id,
+            "tier": verified_new.tier,
+            "expires_at": verified_new.expires_at,
+            "days_remaining": verified_new.days_remaining,
+            "license_key": new_key,
+            "saved_path": saved_path,
+            "reason": "OK_AUTO_REFRESHED",
+            "message": (
+                f"Renewed SitePulse Guard {verified_new.tier.upper()} key ({verified_new.key_id}) "
+                f"valid through {verified_new.expires_at} ({verified_new.days_remaining}d remaining)."
+            ),
+        }
+
+    if edge_resp.get("reason") == "REVOKED":
+        return {
+            "ok": False,
+            "refreshed": False,
+            "source": source,
+            "tier": "free",
+            "key_id": local_before.key_id,
+            "reason": "REVOKED",
+            "message": "Subscription or order has been revoked/refunded.",
+        }
+
+    return {
+        "ok": bool(edge_resp.get("valid", local_before.valid)),
+        "refreshed": False,
+        "source": source,
+        "tier": str(edge_resp.get("tier") or local_before.tier),
+        "key_id": str(edge_resp.get("key_id") or local_before.key_id),
+        "expires_at": str(edge_resp.get("expires_at") or local_before.expires_at),
+        "days_remaining": int(edge_resp.get("days_remaining", local_before.days_remaining)),
+        "reason": str(edge_resp.get("reason") or local_before.reason),
+        "message": (
+            f"Current key ({local_before.key_id or 'ACTIVE'}) is already up to date through "
+            f"{edge_resp.get('expires_at') or local_before.expires_at}."
+            if edge_resp.get("valid")
+            else f"No active renewal found ({edge_resp.get('reason') or local_before.reason}). Manage subscription at {UPGRADE_URL}"
+        ),
+    }
+
+
 def verify_license(
     license_key: str | None = None,
     *,
     allow_network: bool = True,
     public_key_hex: str = DEFAULT_PUBLIC_KEY_HEX,
     today: date | None = None,
+    verify_url: str = EDGE_VERIFY_URL,
 ) -> LicenseStatus:
-    """Verify a SitePulse Guard license key (offline Ed25519 first, then Polar native)."""
-    raw = resolve_license_key(license_key).upper()
+    """Verify a SitePulse Guard license key (offline Ed25519 first, auto-refresh on renewal if online, then Polar native)."""
+    raw_in, source = _resolve_license_key_with_source(license_key)
+    raw = raw_in.upper()
     if not raw:
         return LicenseStatus(
             valid=False,
@@ -343,7 +480,28 @@ def verify_license(
         )
 
     if raw.startswith("SPG-"):
-        return _verify_offline_ed25519(raw, public_key_hex=public_key_hex, today=today)
+        st = _verify_offline_ed25519(raw, public_key_hex=public_key_hex, today=today)
+        # If expired or within 7 days of expiry and online, transparently fetch renewed monthly subscription key!
+        if allow_network and (st.reason == "EXPIRED" or (st.valid and st.days_remaining < 7)):
+            try:
+                edge_resp = _fetch_edge_refresh(raw, verify_url=verify_url)
+                new_key = str(edge_resp.get("refreshed_ed25519_key") or "").strip().upper()
+                if new_key and new_key.startswith("SPG-"):
+                    ref_st = _verify_offline_ed25519(new_key, public_key_hex=public_key_hex, today=today)
+                    if ref_st.valid:
+                        if source == "file":
+                            save_license_key(new_key)
+                        ref_st.auto_refreshed = True
+                        ref_st.refreshed_key = new_key
+                        ref_st.reason = "OK_AUTO_REFRESHED"
+                        ref_st.message = (
+                            f"SitePulse Guard {ref_st.tier.upper()} auto-renewed through "
+                            f"{ref_st.expires_at} ({ref_st.days_remaining}d remaining)."
+                        )
+                        return ref_st
+            except Exception:
+                pass
+        return st
 
     if POLAR_KEY_RE.match(raw):
         return _verify_polar_native(raw, allow_network=allow_network)

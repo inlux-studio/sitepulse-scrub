@@ -21,7 +21,7 @@ from .geotiff_scrubber import scrub_geotiff_file
 from .gpkg_scrubber import scrub_gpkg_file
 from .ifc_scrubber import scrub_ifc_file, scrub_ifc_text
 from .landxml_scrubber import scrub_landxml_file
-from .licensing import verify_license
+from .licensing import EDGE_VERIFY_URL, refresh_license_key, verify_license
 from .lidar_scrubber import scrub_las_file
 from .llm_proxy import create_reversible_proxy_server
 from .mcp_server import run_stdio_server
@@ -144,6 +144,7 @@ def main(argv: list[str] | None = None) -> int:
     p_cad.add_argument("--preset", choices=sorted(CAD_LAYOUT_PRESETS.keys()), default="iso-19650")
     p_cad.add_argument("--policy", type=Path, default=None)
     p_cad.add_argument("--template", type=Path, default=None, help="Reusable company title-block template (.spg-template.json).")
+    p_cad.add_argument("--format", dest="output_format", choices=["png", "jpeg"], default="png", help="Output raster encoding: 'png' (lossless sharp CAD linework, default) or 'jpeg' (compact).")
     p_cad.add_argument("--ocr", action="store_true")
     p_cad.add_argument("--license-key", default=None)
 
@@ -175,10 +176,13 @@ def main(argv: list[str] | None = None) -> int:
     # mcp
     sub.add_parser("mcp", help="Start native JSON-RPC 2.0 MCP server over stdio (Claude Code / Cursor / Codex).")
 
-    # license
-    p_lic = sub.add_parser("license", help="Check or verify SitePulse Guard license key (offline Ed25519 or Polar).")
+    # license (status or refresh)
+    p_lic = sub.add_parser("license", help="Check, verify, or refresh SitePulse Guard license key (offline Ed25519 or Polar).")
+    p_lic.add_argument("license_action", nargs="?", choices=["status", "refresh"], default="status", help="'status' (default) or 'refresh' to rotate an active monthly subscription key.")
     p_lic.add_argument("--key", default=None)
     p_lic.add_argument("--offline", action="store_true")
+    p_lic.add_argument("--no-save", action="store_true", help="When refreshing, do not write rotated key to ~/.sitepulse/license.key.")
+    p_lic.add_argument("--endpoint", default=EDGE_VERIFY_URL, help="Optional license verify/refresh API URL.")
 
     # init-policy
     p_pol = sub.add_parser("init-policy", help="Write a starter AEC privacy policy JSON file.")
@@ -301,7 +305,15 @@ def main(argv: list[str] | None = None) -> int:
             return run_stdio_server()
 
         if args.cmd == "license":
-            st = verify_license(args.key, allow_network=not args.offline)
+            if args.license_action == "refresh":
+                res = refresh_license_key(
+                    args.key,
+                    verify_url=args.endpoint,
+                    save_to_disk=not args.no_save,
+                )
+                _dump(res)
+                return 0 if res.get("ok") else 1
+            st = verify_license(args.key, allow_network=not args.offline, verify_url=args.endpoint)
             _dump(st.to_dict())
             return 0 if (st.valid or st.reason == "NO_LICENSE_KEY") else 1
 
@@ -632,7 +644,15 @@ def main(argv: list[str] | None = None) -> int:
             from .cad_redactor import redact_cad_pdf
 
             pol = load_policy(args.policy, preset=args.preset, template_path=args.template)
-            res = redact_cad_pdf(args.src, args.out, policy=pol, template_path=args.template, license_key=args.license_key, use_ocr=args.ocr)
+            res = redact_cad_pdf(
+                args.src,
+                args.out,
+                policy=pol,
+                template_path=args.template,
+                license_key=args.license_key,
+                use_ocr=args.ocr,
+                output_format=args.output_format,
+            )
             _dump(res)
             return 0 if res["verified_zero_text_and_metadata"] else 2
 

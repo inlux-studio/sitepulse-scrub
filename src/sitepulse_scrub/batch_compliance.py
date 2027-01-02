@@ -432,7 +432,7 @@ def batch_scrub_directory(
         cj_path = out / "zero_leak_certificate.json"
         ch_path = out / "zero_leak_certificate.html"
         cp_path = out / "zero_leak_certificate.pdf"
-        cj_path.write_text(json.dumps(cert_json, indent=2) + "\n", encoding="utf-8")
+        cj_path.write_text(json.dumps(cert_json, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         ch_path.write_text(cert_html, encoding="utf-8")
         total_reds = sum(int(a.get("redactions") or 0) for a in processed)
         pdf_meta = write_compliance_certificate_pdf(

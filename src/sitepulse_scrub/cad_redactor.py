@@ -177,6 +177,7 @@ def redact_cad_pdf(
     license_key: str | None = None,
     allow_network: bool = True,
     jpeg_quality: int = 88,
+    output_format: str = "png",
     use_ocr: bool = False,
 ) -> dict[str, Any]:
     """Deep-redact a CAD PDF into a zero-metadata, zero-text-layer raster PDF (Pro feature)."""
@@ -425,7 +426,12 @@ def redact_cad_pdf(
 
             out_rgb = cv2.cvtColor(work, cv2.COLOR_BGR2RGB)
             buf = io.BytesIO()
-            Image.fromarray(out_rgb).save(buf, format="JPEG", quality=jpeg_quality, optimize=True)
+            fmt_clean = str(output_format or "png").strip().lower()
+            if fmt_clean == "jpeg":
+                Image.fromarray(out_rgb).save(buf, format="JPEG", quality=jpeg_quality, optimize=True)
+            else:
+                # Lossless Sharp CAD Blueprint PNG (0 JPEG mosquito noise on thin rebar callouts & dimension lines)
+                Image.fromarray(out_rgb).save(buf, format="PNG", optimize=True, compress_level=6)
             # Preserve EXACT original physical page dimensions (points) so engineering print scale stays 100% true!
             pw, ph = float(rect.width), float(rect.height)
             pg = out_doc.new_page(width=pw, height=ph)
@@ -464,6 +470,7 @@ def redact_cad_pdf(
         "output": str(dst),
         "license_tier": lic.tier,
         "preset": pol.preset,
+        "output_format": "jpeg" if str(output_format or "png").strip().lower() == "jpeg" else "png",
         "custom_template_applied": bool(pol.cad_custom_zones),
         "pages_processed": len(page_stats),
         "scanned_pages_detected": scanned_pages_detected,

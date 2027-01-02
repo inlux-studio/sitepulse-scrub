@@ -1610,6 +1610,178 @@ def test_v011_multilingual_de_jp_cjk_aec_redaction() -> None:
     assert res["total_redactions"] >= 3 and res["verified_clean"] is True
 
 
+def test_v012_multilingual_pdf_certificates_zero_qmark() -> None:
+    """Verify DE (München_Brücke), JP (渋谷橋梁_設計図) and ZH-TW (北投抽水站_施工圖) emit ZERO `????` garble."""
+    import zlib as _z
+    from sitepulse_scrub.certificate_pdf import build_compliance_certificate_pdf
+
+    cases = [
+        ("de", "M\u00fcnchen_Br\u00fccke_Rev3.pdf", "Stra\u00dfe M\u00fcnchen S\u00fcd"),
+        ("jp", "\u6e0b\u8c37\u6a4b\u6881_\u8a2d\u8a08\u56f3.pdf", "\u6e0b\u8c37\u6a4b\u6881 \u8010\u9707\u88dc\u5f37"),
+        ("zh", "\u5317\u6295\u62bd\u6c34\u7ad9_\u65bd\u5de5\u5716.pdf", "\u5317\u6295\u62bd\u6c34\u7ad9 \u6a5f\u96fb\u65bd\u5de5\u5716"),
+    ]
+    for lang, fname, proj in cases:
+        rep = {
+            "audited_at_utc": "2027-01-02T14:00:00+00:00",
+            "target": proj,
+            "files_scanned": 1,
+            "files_with_leaks": 0,
+            "total_findings": 0,
+            "overall_zero_leak_passed": True,
+            "files": [{"filename": fname, "file_type": "pdf", "clean": True, "findings": [], "sha256": "f" * 64, "redactions": 12}],
+        }
+        # 1. Pure zero-dependency stdlib fallback MUST NEVER contain `??` and MUST declare /WinAnsiEncoding
+        std_pdf = build_compliance_certificate_pdf(rep, project_ref=proj, prefer_stdlib=True)
+        assert std_pdf.startswith(b"%PDF-1.4") and b"/WinAnsiEncoding" in std_pdf
+        # Decompress stream and assert zero garbled `??`
+        s0 = std_pdf.find(b"stream\n") + 7
+        s1 = std_pdf.find(b"\nendstream", s0)
+        dec = _z.decompress(std_pdf[s0:s1]).decode("latin1")
+        assert "??" not in dec, f"Found garbled ?? in stdlib PDF for {lang}: {dec[:400]}"
+        if lang == "de":
+            assert "\\374" in dec and "\\337" in dec, "German WinAnsi octal encoding missing for ü/ß!"
+
+        # 2. Full default build (embeds TrueType CJK subset when PyMuPDF is installed)
+        full_pdf = build_compliance_certificate_pdf(rep, project_ref=proj)
+        assert full_pdf.startswith(b"%PDF-1.") and b"%%EOF" in full_pdf
+        try:
+            import pymupdf as fitz  # type: ignore
+
+            doc = fitz.open(stream=full_pdf, filetype="pdf")
+            extracted = doc[0].get_text()
+            doc.close()
+            assert "??" not in extracted, f"Garbled ?? extracted for {lang}: {extracted}"
+            if lang == "de":
+                assert "M\u00fcnchen_Br\u00fccke_Rev3.pdf" in extracted
+            elif lang == "jp":
+                assert "\u6e0b\u8c37\u6a4b\u6881_\u8a2d\u8a08\u56f3.pdf" in extracted
+            elif lang == "zh":
+                assert "\u5317\u6295\u62bd\u6c34\u7ad9_\u65bd\u5de5\u5716.pdf" in extracted
+        except ImportError:
+            pass
+
+
+def test_v012_subscription_renewal_refresh_and_cli() -> None:
+    """Verify Day-36 expired key auto-refreshes via Edge mock, verifies Ed25519 signature, and saves via CLI `license refresh`."""
+    import base64
+    import os
+    import threading
+    from datetime import date, timedelta
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from sitepulse_scrub.cli import main as cli_main
+    from sitepulse_scrub.licensing import refresh_license_key, verify_license
+
+    # Mint deterministic Ed25519 keypair for test (pure-Python RFC 8032 or cryptography/vault)
+    vault_priv = PKG_ROOT.parent.parent / "backups" / "sitepulse_guard_private_vault" / "ed25519_private.pem"
+    if not vault_priv.is_file():
+        return  # Skip crypto sign test if private vault not present in external CI clone
+
+    # Sign an expired Month-1 key & a valid Month-2 key using Node WebCrypto / openssl or subprocess
+    # Use openssl-free node one-liner since node is installed, or cryptography if available
+    sign_js = (
+        "import crypto from 'node:crypto'; import fs from 'node:fs';"
+        "const pem = fs.readFileSync(process.argv[1], 'utf8');"
+        "const priv = crypto.createPrivateKey(pem);"
+        "const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';"
+        "function b32(buf){let bits=0,v=0,o='';for(const b of buf){v=(v<<8)|b;bits+=8;while(bits>=5){o+=alpha[(v>>>(bits-5))&31];bits-=5;}}if(bits>0)o+=alpha[(v<<(5-bits))&31];return o;}"
+        "for(const p of process.argv.slice(2)){const s=crypto.sign(null,Buffer.from(p,'utf8'),priv);console.log(p+'-'+b32(s));}"
+    )
+    yest = (date.today() - timedelta(days=2)).strftime("%Y%m%d")
+    next_m = (date.today() + timedelta(days=34)).strftime("%Y%m%d")
+    p1 = f"SPG-PRO-{yest}-11223344"
+    p2 = f"SPG-PRO-{next_m}-55667788"
+    proc = subprocess.run(["node", "--input-type=module", "-e", sign_js, str(vault_priv), p1, p2], capture_output=True, text=True, check=True)
+    k_expired, k_renewed = [ln.strip() for ln in proc.stdout.strip().splitlines()[:2]]
+
+    class _MockRefresh(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *a):
+            return
+
+        def do_POST(self):
+            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8")
+            body = json.loads(raw)
+            if body.get("license_key") == k_expired:
+                out = {
+                    "valid": True,
+                    "tier": "pro",
+                    "key_id": "55667788",
+                    "expires_at": (date.today() + timedelta(days=34)).isoformat(),
+                    "days_remaining": 34,
+                    "auto_refreshed": True,
+                    "refreshed_ed25519_key": k_renewed,
+                    "refreshed_key_id": "55667788",
+                    "reason": "OK_AUTO_REFRESHED",
+                }
+            else:
+                out = {"valid": True, "tier": "pro", "key_id": "55667788", "reason": "OK"}
+            enc = json.dumps(out).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(enc)))
+            self.end_headers()
+            self.wfile.write(enc)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _MockRefresh)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        endpoint = f"http://127.0.0.1:{port}/api/v1/license/verify"
+        # Offline check strictly reports EXPIRED (zero network!)
+        st_off = verify_license(k_expired, allow_network=False)
+        assert st_off.valid is False and st_off.reason == "EXPIRED"
+
+        # Online verify_license auto-refreshes transparently!
+        with tempfile.TemporaryDirectory() as td:
+            old_home = os.environ.get("SITEPULSE_HOME")
+            os.environ["SITEPULSE_HOME"] = td
+            try:
+                (Path(td) / "license.key").write_text(k_expired + "\n", encoding="utf-8")
+                st_on = verify_license(allow_network=True, verify_url=endpoint)
+                assert st_on.valid is True and st_on.auto_refreshed is True and st_on.key_id == "55667788"
+                assert (Path(td) / "license.key").read_text(encoding="utf-8").strip() == k_renewed
+
+                # CLI `sitepulse-scrub license refresh`
+                (Path(td) / "license.key").write_text(k_expired + "\n", encoding="utf-8")
+                rc = cli_main(["license", "refresh", "--endpoint", endpoint])
+                assert rc == 0
+                assert (Path(td) / "license.key").read_text(encoding="utf-8").strip() == k_renewed
+
+                # Direct helper check
+                r_dict = refresh_license_key(k_expired, verify_url=endpoint, save_to_disk=False)
+                assert r_dict["ok"] is True and r_dict["refreshed"] is True and r_dict["new_key_id"] == "55667788"
+            finally:
+                if old_home is None:
+                    os.environ.pop("SITEPULSE_HOME", None)
+                else:
+                    os.environ["SITEPULSE_HOME"] = old_home
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_v012_yunet_bundled_model_present() -> None:
+    """Verify Apache/MIT OpenCV Zoo YuNet 227 KB ONNX model is bundled inside package with exact SHA-256."""
+    import hashlib
+    from sitepulse_scrub.photo_redactor import _find_yunet_onnx
+
+    mp = _find_yunet_onnx()
+    assert mp is not None and mp.is_file(), "Bundled YuNet ONNX model missing!"
+    assert mp.stat().st_size > 200_000
+    sha = hashlib.sha256(mp.read_bytes()).hexdigest()
+    assert sha == "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4", f"Unexpected YuNet SHA: {sha}"
+    try:
+        import cv2  # type: ignore
+        import numpy as np  # type: ignore
+        from sitepulse_scrub.photo_redactor import _detect_faces_helmet_safe
+
+        dummy = np.full((320, 320, 3), 240, dtype=np.uint8)
+        _, backend = _detect_faces_helmet_safe(dummy, cv2)
+        assert backend == "opencv_yunet_dnn", f"Expected opencv_yunet_dnn, got {backend}"
+    except ImportError:
+        pass
+
+
 def test_package_zero_leak_18_rules() -> None:
     hits = []
     for p in PKG_ROOT.rglob("*"):
@@ -1653,6 +1825,9 @@ if __name__ == "__main__":
         test_v011_swiss_pdf_compliance_certificate,
         test_v011_team_policy_inheritance_and_cad_template,
         test_v011_multilingual_de_jp_cjk_aec_redaction,
+        test_v012_multilingual_pdf_certificates_zero_qmark,
+        test_v012_subscription_renewal_refresh_and_cli,
+        test_v012_yunet_bundled_model_present,
         test_package_zero_leak_18_rules,
     ]
     for fn in tests:

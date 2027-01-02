@@ -7,7 +7,7 @@ native JSON-RPC 2.0 Model Context Protocol (MCP) stdio server.
 """
 from __future__ import annotations
 
-__version__ = "0.11.0"
+__version__ = "0.12.0"
 __brand__ = "SitePulse by INLUX"
 
 from .bcf_scrubber import (
@@ -75,7 +75,7 @@ from .gpkg_scrubber import (
 )
 from .ifc_scrubber import audit_ifc_text, scrub_ifc_file, scrub_ifc_text
 from .landxml_scrubber import audit_landxml_text, is_landxml_text, scrub_landxml_file, scrub_landxml_text
-from .licensing import LicenseStatus, verify_license
+from .licensing import LicenseStatus, refresh_license_key, verify_license
 from .lidar_scrubber import (
     audit_las_bytes,
     is_las_bytes,
@@ -172,6 +172,7 @@ __all__ = [
     "is_tiff_bytes",
     "is_xodr_text",
     "load_policy",
+    "refresh_license_key",
     "restore_bcf_zip_bytes",
     "restore_citygml_text",
     "restore_dxf_text",
