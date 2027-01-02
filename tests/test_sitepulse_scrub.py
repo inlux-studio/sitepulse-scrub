@@ -20,6 +20,18 @@ SRC_DIR = PKG_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+
+def _read_pyproject_version() -> str:
+    raw = (PKG_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    try:
+        import tomllib
+
+        return str(tomllib.loads(raw)["project"]["version"])
+    except ModuleNotFoundError:
+        match = re.search(r'(?ms)^\[project\].*?^version\s*=\s*"([^"]+)"', raw)
+        assert match, "Could not parse [project].version from pyproject.toml"
+        return match.group(1)
+
 from sitepulse_scrub.batch_compliance import audit_path, batch_scrub_directory, to_sarif_210
 from sitepulse_scrub.binary_audit import audit_file, inspect_jpeg_binary_markers, inspect_mp4_binary, inspect_pdf_binary
 from sitepulse_scrub.cad_binary_audit import audit_cad_binary_file, inspect_dwg_binary, inspect_rvt_binary
@@ -199,6 +211,7 @@ def test_eval_demo_and_mcp_stdio_subprocess() -> None:
     resps = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
     assert len(resps) == 5
     from sitepulse_scrub import __version__ as pkg_ver
+    assert pkg_ver == _read_pyproject_version()
     assert resps[0]["result"]["serverInfo"]["name"] == "sitepulse-guard-eval-mcp"
     assert resps[0]["result"]["serverInfo"]["version"] == pkg_ver
     assert len(resps[1]["result"]["tools"]) == 24
@@ -1797,7 +1810,7 @@ def test_v013_doctor_watch_folder_and_apac_phones() -> None:
 
     # 2. `doctor` returns clean actionable diagnostics
     doc = run_environment_doctor(allow_network=False)
-    assert doc["ok"] is True and doc["version"] == "0.15.0"
+    assert doc["ok"] is True and doc["version"] == _read_pyproject_version()
     assert "core_17_format_engine" in doc["capabilities"] and "site_photo_yunet_dnn" in doc["capabilities"]
     assert "reversible_llm_proxy" in doc["capabilities"]
     assert cli_main(["doctor"]) == 0
