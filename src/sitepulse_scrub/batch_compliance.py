@@ -12,6 +12,7 @@ from typing import Any
 from . import __version__
 from .bcf_scrubber import is_bcf_zip_bytes, scrub_bcf_zip_bytes
 from .binary_audit import ARCHIVE_EXTS, BCF_EXTS, CITYGML_EXTS, DWG_EXTS, DXF_EXTS, E57_EXTS, GEOTIFF_EXTS, GIS_EXTS, GPKG_EXTS, IFC_EXTS, IMAGE_EXTS, LANDXML_EXTS, LIDAR_EXTS, PDF_EXTS, RVT_EXTS, TEXT_EXTS, VIDEO_EXTS, XODR_EXTS, audit_file
+from .certificate_pdf import write_compliance_certificate_pdf
 from .citygml_scrubber import is_citygml_text, scrub_citygml_text
 from .dxf_scrubber import scrub_dxf_file
 from .e57_scrubber import is_e57_bytes, scrub_e57_bytes
@@ -430,14 +431,27 @@ def batch_scrub_directory(
         )
         cj_path = out / "zero_leak_certificate.json"
         ch_path = out / "zero_leak_certificate.html"
+        cp_path = out / "zero_leak_certificate.pdf"
         cj_path.write_text(json.dumps(cert_json, indent=2) + "\n", encoding="utf-8")
         ch_path.write_text(cert_html, encoding="utf-8")
+        total_reds = sum(int(a.get("redactions") or 0) for a in processed)
+        pdf_meta = write_compliance_certificate_pdf(
+            post_audit,
+            cp_path,
+            certificate_id=cert_json["certificate_id"],
+            manifest_sha256=cert_json["manifest_sha256"],
+            license_tier=lic.tier,
+            license_key_id=lic.key_id or "POLAR",
+            total_redactions=total_reds,
+        )
         outputs_written["certificate_json"] = str(cj_path)
         outputs_written["certificate_html"] = str(ch_path)
+        outputs_written["certificate_pdf"] = str(cp_path)
         cert_summary = {
             "certificate_id": cert_json["certificate_id"],
             "verdict": cert_json["verdict"],
             "manifest_sha256": cert_json["manifest_sha256"],
+            "certificate_pdf_sha256": pdf_meta["sha256"],
         }
 
     return {

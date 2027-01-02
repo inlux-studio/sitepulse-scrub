@@ -80,6 +80,37 @@ DEFAULT_SENSITIVE_TEXT_RULES: list[tuple[str, str, str]] = [
         r"(?:Inc\.?|LLC|LLP|Ltd\.?|Corp\.?|PLC|GmbH|Co\.?)\b",
         "[ORG_01]",
     ),
+    # Generic European (DE/FR/NL/IT) AEC Firm Suffixes
+    (
+        "org_suffix_eu",
+        r"\b(?:Ingenieurb[\u00fc]ro|Architekturb[\u00fc]ro|Planungsb[\u00fc]ro|Baugesellschaft)\s+"
+        r"[A-Z\u00c4\u00d6\u00dc][A-Za-z0-9\u00c4\u00d6\u00dc\u00e4\u00f6\u00fc\u00df&'\- ]{1,36}"
+        r"(?:\s+(?:GmbH|mbH|AG|KG|OHG|B\.V\.|S\.A\.S\.|S\.r\.l\.))?\b"
+        r"|\b[A-Z\u00c4\u00d6\u00dc][A-Za-z0-9\u00c4\u00d6\u00dc\u00e4\u00f6\u00fc\u00df&'\-]{1,24}"
+        r"(?:\s+[A-Z\u00c4\u00d6\u00dc][A-Za-z0-9\u00c4\u00d6\u00dc\u00e4\u00f6\u00fc\u00df&'\-]{1,24}){0,2}\s+"
+        r"(?:Bau|Ingenieur|Architektur|Technik)\s+(?:GmbH|AG|B\.V\.|S\.A\.S\.|S\.r\.l\.)\b",
+        "[ORG_01]",
+    ),
+    # Generic CJK / JP AEC Firm & Licensed Practice Suffixes (Unicode-escaped, zero hardcoded entities)
+    (
+        "org_suffix_cjk",
+        "[\u4e00-\u9fff]{2,10}(?:"
+        "\u71df\u9020(?:\u80a1\u4efd)?\u6709\u9650\u516c\u53f8|"
+        "\u5de5\u7a0b\u9867\u554f(?:\u80a1\u4efd)?\u6709\u9650\u516c\u53f8|"
+        "\u5efa\u8a2d(?:\u80a1\u4efd)?\u6709\u9650\u516c\u53f8|"
+        "\u5de5\u7a0b(?:\u80a1\u4efd)?\u6709\u9650\u516c\u53f8|"
+        "\u571f\u6728\u6280\u5e2b\u4e8b\u52d9\u6240|\u7d50\u69cb\u6280\u5e2b\u4e8b\u52d9\u6240|"
+        "\u96fb\u6a5f\u6280\u5e2b\u4e8b\u52d9\u6240|\u5efa\u7bc9\u5e2b\u4e8b\u52d9\u6240|"
+        "\u6280\u5e2b\u4e8b\u52d9\u6240|\u8a2d\u8a08\u4e8b\u52d9\u6240|\u5efa\u8a2d\u682a\u5f0f\u4f1a\u793e)"
+        "|\u682a\u5f0f\u4f1a\u793e[\u4e00-\u9fff\u30a0-\u30ff]{2,10}(?:\u5efa\u8a2d|\u5de5\u696d|\u8a2d\u8a08|\u30b3\u30f3\u30b5\u30eb\u30bf\u30f3\u30c8)",
+        "[ORG_01]",
+    ),
+    # Generic ROC/CJK Tax Registration Label (Unicode-escaped)
+    (
+        "tax_id_cjk",
+        "(?:\u7d71\u4e00\u7de8\u865f|\u7d71\u7de8)\\s*[:\uff1a#]?\\s*\\d{8}",
+        "[TAX_ID]",
+    ),
     # Street addresses (EN generic)
     (
         "street_address_en",
@@ -104,6 +135,11 @@ DEFAULT_CAD_KEYWORDS: list[str] = [
     "sheet title", "tel:", "fax:", "e-mail", "email", "confidential", "proprietary",
     "pe seal", "license no", "stamp", "signature", "date issued",
     "plot date", "plot time", "file name", "drawing file", "plotted by",
+    # Multilingual DE / JP / ZH generic CAD title-block anchors
+    "bauherr", "auftraggeber", "gezeichnet", "gepr\u00fcft", "freigegeben", "projekt-nr",
+    "\u696d\u4e3b", "\u4e3b\u8fa6\u6a5f\u95dc", "\u627f\u652c\u5ee0\u5546", "\u76e3\u9020\u55ae\u4f4d",
+    "\u8a2d\u8a08\u55ae\u4f4d", "\u6280\u5e2b\u7c3d\u8b49", "\u5de5\u7a0b\u540d\u7a31", "\u5951\u7d04\u7de8\u865f",
+    "\u767a\u6ce8\u8005", "\u65bd\u5de5\u8005", "\u8a2d\u8a08\u8005",
 ]
 
 
@@ -128,6 +164,8 @@ class ScrubPolicy:
     cad_redact_plot_stamps: bool = True
     cad_target_width: int = 3600
     cad_banner_text: str = "[TITLE BLOCK / OWNER / PE SEAL REDACTED - SITEPULSE GUARD]"
+    cad_custom_zones: dict[str, list[list[float]]] = field(default_factory=dict)
+    extends_chain: list[str] = field(default_factory=list)
 
     def compile_text_rules(self) -> list[tuple[str, re.Pattern[str], str]]:
         rules: list[tuple[str, re.Pattern[str], str]] = []
@@ -164,6 +202,8 @@ class ScrubPolicy:
             "ssn_like": not self.scrub_contacts,
             "national_id_alpha": not self.scrub_contacts,
             "org_suffix_en": not self.scrub_orgs,
+            "org_suffix_eu": not self.scrub_orgs,
+            "org_suffix_cjk": not self.scrub_orgs,
             "street_address_en": not self.scrub_addresses,
         }
         for name, raw_pat, repl in DEFAULT_SENSITIVE_TEXT_RULES:
@@ -174,8 +214,11 @@ class ScrubPolicy:
         return rules
 
     def cad_title_zones(self, is_landscape: bool) -> list[list[float]]:
+        key = "landscape" if is_landscape else "portrait"
+        if self.cad_custom_zones and isinstance(self.cad_custom_zones.get(key), list):
+            return self.cad_custom_zones[key]
         preset_cfg = CAD_LAYOUT_PRESETS.get(self.preset, CAD_LAYOUT_PRESETS["iso-19650"])
-        return preset_cfg["landscape" if is_landscape else "portrait"]
+        return preset_cfg[key]
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -198,15 +241,40 @@ class ScrubPolicy:
             "cad_redact_plot_stamps": self.cad_redact_plot_stamps,
             "cad_target_width": self.cad_target_width,
             "cad_banner_text": self.cad_banner_text,
+            "cad_custom_zones": self.cad_custom_zones,
+            "extends_chain": self.extends_chain,
         }
 
 
-def load_policy(policy_path: str | Path | None = None, *, preset: str = "iso-19650") -> ScrubPolicy:
-    """Load ScrubPolicy from a JSON or YAML file, or return a calibrated default preset."""
-    if not policy_path:
-        return ScrubPolicy(preset=preset if preset in CAD_LAYOUT_PRESETS else "iso-19650")
+def load_cad_template(template_path: str | Path) -> dict[str, Any]:
+    """Load a reusable company CAD title-block mask template (`.spg-template.json`)."""
+    tp = Path(template_path)
+    if not tp.is_file():
+        raise FileNotFoundError(f"CAD template not found: {tp}")
+    data = json.loads(tp.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("CAD template must be a JSON object.")
+    norm_zones: dict[str, list[list[float]]] = {}
+    for orient in ("landscape", "portrait"):
+        raw = data.get(orient) or data.get(f"{orient}_zones") or data.get("boxes")
+        if isinstance(raw, list):
+            parsed: list[list[float]] = []
+            for item in raw:
+                if isinstance(item, dict) and all(k in item for k in ("x1", "y1", "x2", "y2")):
+                    parsed.append([float(item["x1"]), float(item["y1"]), float(item["x2"]), float(item["y2"])])
+                elif isinstance(item, (list, tuple)) and len(item) >= 4:
+                    parsed.append([float(item[0]), float(item[1]), float(item[2]), float(item[3])])
+            if parsed:
+                norm_zones[orient] = parsed
+    return {
+        "schema": str(data.get("schema") or "sitepulse-cad-template/1.0"),
+        "template_name": str(data.get("template_name") or tp.stem),
+        "preset": str(data.get("preset") or "iso-19650"),
+        "zones": norm_zones,
+    }
 
-    p = Path(policy_path)
+
+def _read_policy_raw(p: Path) -> dict[str, Any]:
     raw_text = p.read_text(encoding="utf-8")
     if p.suffix.lower() in {".yaml", ".yml"}:
         try:
@@ -218,14 +286,83 @@ def load_policy(policy_path: str | Path | None = None, *, preset: str = "iso-196
         data = yaml.safe_load(raw_text) or {}
     else:
         data = json.loads(raw_text)
-
     if not isinstance(data, dict):
         raise ValueError("Policy file must contain a JSON/YAML object at top level.")
+    return data
 
-    base = ScrubPolicy(preset=str(data.get("preset", preset)))
-    for field_name in base.to_dict():
-        if field_name in data and data[field_name] is not None:
-            setattr(base, field_name, data[field_name])
+
+def _merge_policy_dicts(parent: dict[str, Any], child: dict[str, Any]) -> dict[str, Any]:
+    """Deep-merge Team policy inheritance: lists union cleanly, scalars override."""
+    merged = dict(parent)
+    union_list_keys = {"custom_entities", "custom_sites", "custom_projects", "cad_keywords"}
+    for k, v in child.items():
+        if v is None or k == "extends":
+            continue
+        if k in union_list_keys and isinstance(v, list):
+            prev = merged.get(k) if isinstance(merged.get(k), list) else []
+            seen: list[str] = []
+            for item in list(prev) + list(v):
+                s = str(item)
+                if s not in seen:
+                    seen.append(s)
+            merged[k] = seen
+        elif k == "custom_regexes" and isinstance(v, list):
+            prev_rx = merged.get(k) if isinstance(merged.get(k), list) else []
+            merged[k] = list(prev_rx) + list(v)
+        elif k == "cad_custom_zones" and isinstance(v, dict):
+            prev_z = dict(merged.get(k) or {}) if isinstance(merged.get(k), dict) else {}
+            prev_z.update(v)
+            merged[k] = prev_z
+        else:
+            merged[k] = v
+    return merged
+
+
+def _resolve_policy_with_extends(p: Path, visited: set[Path], chain: list[str]) -> dict[str, Any]:
+    rp = p.resolve()
+    if rp in visited:
+        raise ValueError(f"Circular policy inheritance detected in `extends`: {rp}")
+    visited.add(rp)
+    raw = _read_policy_raw(rp)
+    ext = raw.get("extends")
+    merged: dict[str, Any] = {}
+    if ext:
+        parents = [ext] if isinstance(ext, str) else list(ext)
+        for rel in parents:
+            parent_path = Path(rel)
+            if not parent_path.is_absolute():
+                parent_path = (rp.parent / parent_path).resolve()
+            parent_data = _resolve_policy_with_extends(parent_path, visited, chain)
+            merged = _merge_policy_dicts(merged, parent_data)
+    chain.append(str(rp.name))
+    return _merge_policy_dicts(merged, raw)
+
+
+def load_policy(
+    policy_path: str | Path | None = None,
+    *,
+    preset: str = "iso-19650",
+    template_path: str | Path | None = None,
+) -> ScrubPolicy:
+    """Load ScrubPolicy with recursive Team `extends` policy inheritance & optional `.spg-template.json`."""
+    if not policy_path:
+        base = ScrubPolicy(preset=preset if preset in CAD_LAYOUT_PRESETS else "iso-19650")
+    else:
+        chain: list[str] = []
+        data = _resolve_policy_with_extends(Path(policy_path), set(), chain)
+        base = ScrubPolicy(preset=str(data.get("preset", preset)))
+        for field_name in base.to_dict():
+            if field_name in data and data[field_name] is not None:
+                setattr(base, field_name, data[field_name])
+        base.extends_chain = chain
+        if data.get("cad_template_path") and not template_path:
+            t_rel = Path(str(data["cad_template_path"]))
+            template_path = t_rel if t_rel.is_absolute() else (Path(policy_path).resolve().parent / t_rel)
+
+    if template_path:
+        tpl = load_cad_template(template_path)
+        if tpl.get("zones"):
+            base.cad_custom_zones = tpl["zones"]
     return base
 
 

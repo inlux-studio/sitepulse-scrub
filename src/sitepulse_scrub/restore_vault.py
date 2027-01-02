@@ -109,6 +109,9 @@ _RULE_PREFIX_MAP: dict[str, str] = {
     "contract_or_permit_id": "CONTRACT",
     "tax_vat_id": "TAX_ID",
     "org_suffix_en": "ORG",
+    "org_suffix_eu": "ORG",
+    "org_suffix_cjk": "ORG",
+    "tax_id_cjk": "TAX_ID",
     "street_address_en": "ADDRESS",
     "author_role_stamp": "AUTHOR",
     "iso_date": "DATE",
@@ -140,6 +143,11 @@ class ReversibleTokenTable:
         existing = self.orig_to_token.get(key)
         if existing:
             return existing
+        if pfx == "PROP":
+            for alt_pfx in ("ORG", "PROJECT", "SITE", "EMAIL", "PHONE", "CONTRACT"):
+                alt_tok = self.orig_to_token.get((alt_pfx, original))
+                if alt_tok:
+                    return alt_tok
         n = self._counters.get(pfx, 0) + 1
         self._counters[pfx] = n
         tok = f"[{pfx}_{n:02d}]"
@@ -419,7 +427,12 @@ def _scrub_geojson_reversible(
         out: dict[str, Any] = {}
         for k, v in props.items():
             if v is not None and str(v).strip() != "" and SENSITIVE_PROP_KEY_RE.search(str(k)):
-                out[k] = table.allocate("PROP", str(v))
+                raw_s = str(v)
+                cand_s, _ = _scrub_str_with_table(raw_s, rules, table, scrub_paths=True)
+                if _TOKEN_RE.fullmatch(cand_s.strip()):
+                    out[k] = cand_s.strip()
+                else:
+                    out[k] = table.allocate("PROP", raw_s)
                 counts["sensitive_properties"] = counts.get("sensitive_properties", 0) + 1
             else:
                 out[k] = _scrub_val(v)
@@ -1542,7 +1555,7 @@ def restore_file(
 ) -> dict[str, Any]:
     """Auto-detect file format and restore scrubbed/AI-edited file using local `sitepulse_restore_map.json`."""
     src = Path(src_path)
-    rmap = json.loads(Path(restore_map_path).read_text(encoding="utf-8"))
+    rmap = restore_map_path if isinstance(restore_map_path, dict) else json.loads(Path(restore_map_path).read_text(encoding="utf-8"))
     dst = Path(dst_path) if dst_path else src.with_name(src.stem + "_restored" + src.suffix)
     dst.parent.mkdir(parents=True, exist_ok=True)
     ext = src.suffix.lower()

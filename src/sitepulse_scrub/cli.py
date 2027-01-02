@@ -10,6 +10,7 @@ from . import __version__
 from .batch_compliance import audit_path, batch_scrub_directory, to_sarif_210
 from .bcf_scrubber import scrub_bcf_file
 from .cad_binary_audit import audit_cad_binary_file
+from .certificate_pdf import write_compliance_certificate_pdf
 from .citygml_scrubber import scrub_citygml_file
 from .dxf_scrubber import scrub_dxf_file
 from .e57_scrubber import scrub_e57_file
@@ -24,6 +25,14 @@ from .licensing import verify_license
 from .lidar_scrubber import scrub_las_file
 from .llm_proxy import create_reversible_proxy_server
 from .mcp_server import run_stdio_server
+from .project_vault import (
+    add_vault_terms,
+    init_project_vault,
+    load_project_vault,
+    restore_file_with_vault,
+    restore_text_with_vault,
+    scrub_file_with_vault,
+)
 from .restore_vault import (
     restore_file,
     restore_text,
@@ -134,6 +143,7 @@ def main(argv: list[str] | None = None) -> int:
     p_cad.add_argument("-o", "--out", type=Path, required=True)
     p_cad.add_argument("--preset", choices=sorted(CAD_LAYOUT_PRESETS.keys()), default="iso-19650")
     p_cad.add_argument("--policy", type=Path, default=None)
+    p_cad.add_argument("--template", type=Path, default=None, help="Reusable company title-block template (.spg-template.json).")
     p_cad.add_argument("--ocr", action="store_true")
     p_cad.add_argument("--license-key", default=None)
 
@@ -239,6 +249,50 @@ def main(argv: list[str] | None = None) -> int:
     p_prx.add_argument("--port", type=int, default=8765)
     p_prx.add_argument("--policy", type=Path, default=None)
     p_prx.add_argument("--vault", type=Path, default=Path("sitepulse_proxy_vault.json"), help="Local-only token vault JSON path.")
+
+    # vault (Persistent Cross-Session Project Vault v2.0)
+    p_vlt = sub.add_parser("vault", help="Manage a Persistent Project Vault (stable cross-week entity tokens & shared site origin across all 17 formats).")
+    vsub = p_vlt.add_subparsers(dest="vault_cmd", required=True)
+
+    pv_init = vsub.add_parser("init", help="Initialize a new local-only Project Vault JSON.")
+    pv_init.add_argument("vault_path", type=Path)
+    pv_init.add_argument("--project", required=True, help="Human project name (e.g. 'Pier-7-Seismic-Retrofit').")
+    pv_init.add_argument("--preset", choices=sorted(CAD_LAYOUT_PRESETS.keys()), default="iso-19650")
+    pv_init.add_argument("--entity", action="append", default=[])
+    pv_init.add_argument("--site", action="append", default=[])
+    pv_init.add_argument("--project-alias", action="append", default=[])
+    pv_init.add_argument("--origin-x", type=float, default=None)
+    pv_init.add_argument("--origin-y", type=float, default=None)
+    pv_init.add_argument("--crs", default="")
+
+    pv_st = vsub.add_parser("status", help="Inspect tokens, shared coordinate origin & audit ledger in a Project Vault.")
+    pv_st.add_argument("vault_path", type=Path)
+
+    pv_add = vsub.add_parser("add", help="Add custom firm/site/project terms to an existing Project Vault.")
+    pv_add.add_argument("vault_path", type=Path)
+    pv_add.add_argument("--entity", action="append", default=[])
+    pv_add.add_argument("--site", action="append", default=[])
+    pv_add.add_argument("--project-alias", action="append", default=[])
+
+    pv_sc = vsub.add_parser("scrub", help="Scrub any of the 17 formats using the vault's persistent token dictionary & shared origin.")
+    pv_sc.add_argument("vault_path", type=Path)
+    pv_sc.add_argument("src", type=Path)
+    pv_sc.add_argument("-o", "--out", type=Path, required=True)
+    pv_sc.add_argument("--policy", type=Path, default=None)
+
+    pv_rs = vsub.add_parser("restore", help="Losslessly restore an AI-modified or scrubbed file/text using a Project Vault.")
+    pv_rs.add_argument("vault_path", type=Path)
+    pv_rs.add_argument("src", nargs="?", type=Path, default=None)
+    pv_rs.add_argument("-o", "--out", type=Path, default=None)
+
+    # cert-pdf (Swiss-grid Executive PDF Zero-Leak Compliance Certificate)
+    p_cpdf = sub.add_parser("cert-pdf", help="Generate a 1-page Swiss-grid Executive PDF Zero-Leak Compliance Certificate from an audited path.")
+    p_cpdf.add_argument("target", type=Path, help="Audited file or clean output directory.")
+    p_cpdf.add_argument("-o", "--out", type=Path, required=True, help="Output PDF path.")
+    p_cpdf.add_argument("--policy", type=Path, default=None)
+    p_cpdf.add_argument("--project-ref", default="")
+    p_cpdf.add_argument("--vault-id", default="")
+    p_cpdf.add_argument("--license-key", default=None)
 
     args = parser.parse_args(argv)
 
@@ -514,11 +568,71 @@ def main(argv: list[str] | None = None) -> int:
             _dump(res, args.out)
             return 0 if res["clean"] else 2
 
+        if args.cmd == "vault":
+            if args.vault_cmd == "init":
+                v = init_project_vault(
+                    args.vault_path,
+                    project_name=args.project,
+                    custom_entities=args.entity,
+                    custom_sites=args.site,
+                    custom_projects=args.project_alias,
+                    origin_x=args.origin_x,
+                    origin_y=args.origin_y,
+                    crs_label=args.crs,
+                    preset=args.preset,
+                )
+                _dump({"ok": True, "vault_path": str(args.vault_path), "vault_id": v["vault_id"], "project_name": v["project_name"]})
+                return 0
+            if args.vault_cmd == "status":
+                v = load_project_vault(args.vault_path)
+                _dump({
+                    "vault_id": v.get("vault_id"),
+                    "project_name": v.get("project_name"),
+                    "token_count": len(v.get("tokens") or {}),
+                    "files_tracked": len(v.get("files") or {}),
+                    "history_entries": len(v.get("history") or []),
+                    "shared_origin": v.get("shared_origin"),
+                    "dictionary": v.get("dictionary"),
+                })
+                return 0
+            if args.vault_cmd == "add":
+                v = add_vault_terms(args.vault_path, entities=args.entity, sites=args.site, projects=args.project_alias)
+                _dump({"ok": True, "vault_id": v["vault_id"], "dictionary": v["dictionary"]})
+                return 0
+            if args.vault_cmd == "scrub":
+                pol = load_policy(args.policy) if args.policy else None
+                res = scrub_file_with_vault(args.vault_path, args.src, args.out, policy=pol)
+                _dump(res)
+                return 0
+            if args.vault_cmd == "restore":
+                if args.src is None:
+                    res = restore_text_with_vault(args.vault_path, sys.stdin.read())
+                    _dump(res, args.out)
+                    return 0
+                res = restore_file_with_vault(args.vault_path, args.src, args.out)
+                _dump(res)
+                return 0
+
+        if args.cmd == "cert-pdf":
+            pol = load_policy(args.policy)
+            rep = audit_path(args.target, policy=pol, license_key=args.license_key, allow_network=False)
+            lic = verify_license(args.license_key, allow_network=False)
+            meta = write_compliance_certificate_pdf(
+                rep,
+                args.out,
+                license_tier=lic.tier,
+                license_key_id=lic.key_id or "LOCAL",
+                project_ref=args.project_ref,
+                vault_id=args.vault_id,
+            )
+            _dump({"ok": True, "overall_zero_leak_passed": rep["overall_zero_leak_passed"], **meta})
+            return 0 if rep["overall_zero_leak_passed"] else 2
+
         if args.cmd == "redact-cad":
             from .cad_redactor import redact_cad_pdf
 
-            pol = load_policy(args.policy, preset=args.preset)
-            res = redact_cad_pdf(args.src, args.out, policy=pol, license_key=args.license_key, use_ocr=args.ocr)
+            pol = load_policy(args.policy, preset=args.preset, template_path=args.template)
+            res = redact_cad_pdf(args.src, args.out, policy=pol, template_path=args.template, license_key=args.license_key, use_ocr=args.ocr)
             _dump(res)
             return 0 if res["verified_zero_text_and_metadata"] else 2
 

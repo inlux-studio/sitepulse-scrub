@@ -15,6 +15,7 @@ from .batch_compliance import audit_path, batch_scrub_directory
 from .bcf_scrubber import scrub_bcf_file, scrub_bcf_markup_text
 from .binary_audit import audit_file
 from .cad_binary_audit import audit_cad_binary_file, inspect_cad_binary_bytes
+from .certificate_pdf import write_compliance_certificate_pdf
 from .citygml_scrubber import restore_citygml_text, scrub_citygml_file, scrub_citygml_text
 from .dxf_scrubber import scrub_dxf_file, scrub_dxf_text
 from .e57_scrubber import audit_e57_bytes, scrub_e57_file
@@ -27,6 +28,14 @@ from .geojson_scrubber import scrub_gis_file, scrub_gis_text
 from .ifc_scrubber import audit_ifc_text, scrub_ifc_file, scrub_ifc_text
 from .landxml_scrubber import scrub_landxml_file, scrub_landxml_text
 from .licensing import UPGRADE_URL, verify_license
+from .project_vault import (
+    add_vault_terms,
+    init_project_vault,
+    load_project_vault,
+    restore_file_with_vault,
+    restore_text_with_vault,
+    scrub_file_with_vault,
+)
 from .restore_vault import (
     restore_dxf_text,
     restore_file,
@@ -508,6 +517,54 @@ MCP_TOOLS: list[dict[str, Any]] = [
             },
         },
         "annotations": {"title": "Scrub OGC CityGML 2.0/3.0 (.gml) 3D City Twin", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "manage_project_vault",
+        "description": (
+            "Manage a Persistent Project Vault (`sitepulse-project-vault/2.0`) for multi-month AEC engagements. "
+            "Maintains ONE deterministic entity token map (`[ORG_01]`, `[SITE_01]`, ...) and shared local `(0,0)` "
+            "coordinate origin across weeks and across all 17 formats (`init`, `status`, `add_terms`, `scrub`, `restore`, `restore_text`)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["init", "status", "add_terms", "scrub", "restore", "restore_text"]},
+                "vault_path": {"type": "string", "description": "Local-only path to project vault JSON."},
+                "project_name": {"type": "string"},
+                "src_path": {"type": "string"},
+                "dst_path": {"type": "string"},
+                "text": {"type": "string"},
+                "entities": {"type": "array", "items": {"type": "string"}},
+                "sites": {"type": "array", "items": {"type": "string"}},
+                "projects": {"type": "array", "items": {"type": "string"}},
+                "origin_x": {"type": "number"},
+                "origin_y": {"type": "number"},
+                "crs": {"type": "string"},
+                "preset": {"type": "string", "default": "iso-19650"},
+            },
+            "required": ["action", "vault_path"],
+        },
+        "annotations": {"title": "Persistent Project Vault (Cross-Session Continuity)", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "generate_compliance_certificate_pdf",
+        "description": (
+            "Generate a zero-dependency, Swiss-grid A4 executive PDF Zero-Leak Compliance Certificate "
+            "with cryptographic SHA-256 asset manifest and legal/PM sign-off block from any local file or clean submittal folder."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target_path": {"type": "string", "description": "Audited file or directory."},
+                "out_pdf_path": {"type": "string", "description": "Destination PDF certificate path."},
+                "project_ref": {"type": "string", "default": ""},
+                "vault_id": {"type": "string", "default": ""},
+                "policy_path": {"type": "string"},
+                "license_key": {"type": "string"},
+            },
+            "required": ["target_path", "out_pdf_path"],
+        },
+        "annotations": {"title": "Generate Executive PDF Zero-Leak Certificate", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
 ]
 
@@ -1021,6 +1078,57 @@ class SitePulseMCPHandler:
                     redact_photos=bool(args.get("redact_photos", False)),
                 )
                 return self._wrap(res)
+
+            if name == "manage_project_vault":
+                act = str(args.get("action") or "status")
+                vp = args["vault_path"]
+                if act == "init":
+                    v = init_project_vault(
+                        vp,
+                        project_name=str(args.get("project_name") or "AEC Project"),
+                        custom_entities=args.get("entities"),
+                        custom_sites=args.get("sites"),
+                        custom_projects=args.get("projects"),
+                        origin_x=args.get("origin_x"),
+                        origin_y=args.get("origin_y"),
+                        crs_label=str(args.get("crs") or ""),
+                        preset=str(args.get("preset") or "iso-19650"),
+                    )
+                    return self._wrap({"ok": True, "vault_id": v["vault_id"], "vault_path": vp, "project_name": v["project_name"]})
+                if act == "status":
+                    v = load_project_vault(vp)
+                    return self._wrap({
+                        "vault_id": v.get("vault_id"),
+                        "project_name": v.get("project_name"),
+                        "token_count": len(v.get("tokens") or {}),
+                        "files_tracked": len(v.get("files") or {}),
+                        "shared_origin": v.get("shared_origin"),
+                        "dictionary": v.get("dictionary"),
+                    })
+                if act == "add_terms":
+                    v = add_vault_terms(vp, entities=args.get("entities"), sites=args.get("sites"), projects=args.get("projects"))
+                    return self._wrap({"ok": True, "vault_id": v["vault_id"], "dictionary": v["dictionary"]})
+                if act == "scrub":
+                    return self._wrap(scrub_file_with_vault(vp, args["src_path"], args["dst_path"]))
+                if act == "restore":
+                    return self._wrap(restore_file_with_vault(vp, args["src_path"], args["dst_path"]))
+                if act == "restore_text":
+                    return self._wrap(restore_text_with_vault(vp, str(args.get("text") or "")))
+                return self._wrap({"error": f"Unknown vault action: {act}"}, is_error=True)
+
+            if name == "generate_compliance_certificate_pdf":
+                pol = load_policy(args.get("policy_path"))
+                rep = audit_path(args["target_path"], policy=pol, license_key=args.get("license_key"), allow_network=False)
+                st = verify_license(args.get("license_key"), allow_network=False)
+                meta = write_compliance_certificate_pdf(
+                    rep,
+                    args["out_pdf_path"],
+                    license_tier=st.tier,
+                    license_key_id=st.key_id or "LOCAL",
+                    project_ref=str(args.get("project_ref") or ""),
+                    vault_id=str(args.get("vault_id") or ""),
+                )
+                return self._wrap({"ok": True, "overall_zero_leak_passed": rep["overall_zero_leak_passed"], **meta})
 
             if name == "check_license_status":
                 st = verify_license(args.get("license_key"), allow_network=bool(args.get("allow_network", False)))

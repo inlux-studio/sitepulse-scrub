@@ -14,7 +14,7 @@ from typing import Any
 
 from .binary_audit import inspect_pdf_binary
 from .licensing import require_entitlement
-from .rules import ScrubPolicy
+from .rules import ScrubPolicy, load_cad_template
 
 _SEAL_ANCHOR_RE = re.compile(
     r"\b(?:EXPIRES|PROFESSIONAL\s+(?:ENGINEER|LAND\s+SURVEYOR)|REGISTERED\s+PROFESSIONAL|ENGINEER\s+OF\s+RECORD)\b",
@@ -173,6 +173,7 @@ def redact_cad_pdf(
     dst_pdf: str | Path,
     *,
     policy: ScrubPolicy | None = None,
+    template_path: str | Path | None = None,
     license_key: str | None = None,
     allow_network: bool = True,
     jpeg_quality: int = 88,
@@ -194,6 +195,10 @@ def redact_cad_pdf(
         ) from exc
 
     pol = policy or ScrubPolicy()
+    if template_path:
+        tpl = load_cad_template(template_path)
+        if tpl.get("zones"):
+            pol.cad_custom_zones = tpl["zones"]
     text_rules = pol.compile_text_rules()
     kw_lower = [k.lower() for k in pol.cad_keywords if k]
     src = Path(src_pdf)
@@ -213,6 +218,7 @@ def redact_cad_pdf(
     in_doc = fitz.open(str(src))
     out_doc = fitz.open()
     page_stats: list[dict[str, Any]] = []
+    scanned_pages_detected: list[int] = []
 
     try:
         for page_idx in range(len(in_doc)):
@@ -225,8 +231,12 @@ def redact_cad_pdf(
             vector_boxes: list[list[float]] = []
             stamp_vector_boxes: list[list[float]] = []
             mono_seal_boxes: list[list[float]] = []
+            raw_vector_words = 0
             try:
                 words = page.get_text("words") or []
+                raw_vector_words = len(words)
+                if raw_vector_words == 0:
+                    scanned_pages_detected.append(page_idx + 1)
                 for wx0, wy0, wx1, wy1, wtxt, *_ in words:
                     wt = str(wtxt or "").strip()
                     if not wt:
@@ -443,12 +453,22 @@ def redact_cad_pdf(
         out_doc.close()
 
     post_check = inspect_pdf_binary(dst.read_bytes())
+    ocr_warning = (
+        f"Detected {len(scanned_pages_detected)} scanned raster page(s) with 0 embedded vector text ({scanned_pages_detected}). "
+        "Re-run with `--ocr` (requires `rapidocr-onnxruntime`) or verify custom template zones to ensure mid-canvas owner text is covered."
+        if (scanned_pages_detected and ocr_engine is None)
+        else ""
+    )
     return {
         "source": str(src),
         "output": str(dst),
         "license_tier": lic.tier,
         "preset": pol.preset,
+        "custom_template_applied": bool(pol.cad_custom_zones),
         "pages_processed": len(page_stats),
+        "scanned_pages_detected": scanned_pages_detected,
+        "ocr_used": ocr_engine is not None,
+        "ocr_recommendation": ocr_warning,
         "page_stats": page_stats,
         "verified_zero_text_and_metadata": bool(post_check["clean"]),
         "post_audit": post_check,

@@ -8,11 +8,68 @@ automatically upgrades to RapidOCR multi-line text clustering + YuNet/YOLOv8 whe
 from __future__ import annotations
 
 from pathlib import Path
+import os
 from typing import Any
 
 from .binary_audit import inspect_jpeg_binary_markers
 from .licensing import require_entitlement
 from .rules import ScrubPolicy
+
+
+def _find_yunet_onnx() -> Path | None:
+    """Locate optional lightweight (~227 KB) OpenCV YuNet face ONNX model for helmet/profile recall."""
+    candidates: list[Path] = []
+    env_p = os.environ.get("SITEPULSE_YUNET_MODEL", "").strip()
+    if env_p:
+        candidates.append(Path(env_p))
+    base_home = Path(os.environ.get("SITEPULSE_HOME", Path.home() / ".sitepulse"))
+    candidates.extend([
+        base_home / "models" / "face_detection_yunet_2023mar.onnx",
+        Path(__file__).resolve().parent / "models" / "face_detection_yunet_2023mar.onnx",
+    ])
+    for cand in candidates:
+        if cand.is_file() and cand.stat().st_size > 50_000:
+            return cand
+    return None
+
+
+def _detect_faces_helmet_safe(bgr: Any, cv2: Any) -> tuple[list[list[int]], str]:
+    """Detect worker faces using OpenCV FaceDetectorYN (YuNet DNN) when available, else bidirectional Haar."""
+    h, w = bgr.shape[:2]
+    face_boxes: list[list[int]] = []
+
+    yunet_path = _find_yunet_onnx()
+    if yunet_path is not None and hasattr(cv2, "FaceDetectorYN"):
+        try:
+            det = cv2.FaceDetectorYN.create(str(yunet_path), "", (w, h), 0.55, 0.3, 5000)
+            _, faces = det.detect(bgr)
+            if faces is not None:
+                for row in faces:
+                    fx, fy, fw, fh = float(row[0]), float(row[1]), float(row[2]), float(row[3])
+                    # Generous upper/lower padding covers hard-hat brow & chin/mask
+                    face_boxes.append(_clamp_box(fx - 0.25 * fw, fy - 0.28 * fh, fx + 1.25 * fw, fy + 1.25 * fh, w, h))
+            return face_boxes, "opencv_yunet_dnn"
+        except Exception:
+            pass
+
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    gray_eq = cv2.equalizeHist(gray)
+    for casc_name in ("haarcascade_frontalface_default.xml", "haarcascade_frontalface_alt2.xml", "haarcascade_profileface.xml"):
+        casc_path = Path(cv2.data.haarcascades) / casc_name
+        if not casc_path.is_file():
+            continue
+        det = cv2.CascadeClassifier(str(casc_path))
+        faces = det.detectMultiScale(gray_eq, scaleFactor=1.10, minNeighbors=4, minSize=(22, 22))
+        for fx, fy, fw, fh in faces:
+            face_boxes.append(_clamp_box(fx - 0.24 * fw, fy - 0.26 * fh, fx + 1.24 * fw, fy + 1.24 * fh, w, h))
+        # Also mirror-scan profile cascade to catch BOTH left- and right-facing workers under hard hats
+        if casc_name == "haarcascade_profileface.xml":
+            flipped = cv2.flip(gray_eq, 1)
+            rfaces = det.detectMultiScale(flipped, scaleFactor=1.10, minNeighbors=4, minSize=(22, 22))
+            for fx, fy, fw, fh in rfaces:
+                orig_x = w - (fx + fw)
+                face_boxes.append(_clamp_box(orig_x - 0.24 * fw, fy - 0.26 * fh, orig_x + 1.24 * fw, fy + 1.24 * fh, w, h))
+    return face_boxes, "opencv_haar_bidirectional"
 
 
 def _clamp_box(x1: float, y1: float, x2: float, y2: float, w: int, h: int) -> list[int]:
@@ -142,17 +199,8 @@ def redact_site_photo(
     h, w = bgr.shape[:2]
     work = bgr.copy()
 
-    # 1. Face detection (OpenCV Haar frontal + profile cascades out-of-the-box)
-    face_boxes: list[list[int]] = []
-    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-    for casc_name in ("haarcascade_frontalface_default.xml", "haarcascade_profileface.xml"):
-        casc_path = Path(cv2.data.haarcascades) / casc_name
-        if not casc_path.is_file():
-            continue
-        det = cv2.CascadeClassifier(str(casc_path))
-        faces = det.detectMultiScale(gray, scaleFactor=1.12, minNeighbors=4, minSize=(24, 24))
-        for fx, fy, fw, fh in faces:
-            face_boxes.append(_clamp_box(fx - 0.22 * fw, fy - 0.22 * fh, fx + 1.22 * fw, fy + 1.22 * fh, w, h))
+    # 1. Face detection (YuNet DNN when model present, else bidirectional equalized Haar)
+    face_boxes, face_backend = _detect_faces_helmet_safe(bgr, cv2)
 
     # 2. OCR whiteboard / signboard / vest / watermark cluster detection (when rapidocr is installed)
     ocr_items: list[tuple[list[float], str]] = []
@@ -195,6 +243,7 @@ def redact_site_photo(
         "output": str(dst),
         "license_tier": lic.tier,
         "dimensions": [w, h],
+        "face_detector_backend": face_backend,
         "faces_redacted": len(face_boxes),
         "ocr_enabled": ocr_used,
         "ocr_raw_hits": len(ocr_items),

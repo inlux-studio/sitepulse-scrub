@@ -7,7 +7,7 @@ native JSON-RPC 2.0 Model Context Protocol (MCP) stdio server.
 """
 from __future__ import annotations
 
-__version__ = "0.10.0"
+__version__ = "0.11.0"
 __brand__ = "SitePulse by INLUX"
 
 from .bcf_scrubber import (
@@ -32,6 +32,7 @@ from .cad_binary_audit import (
     inspect_dwg_binary,
     inspect_rvt_binary,
 )
+from .certificate_pdf import build_compliance_certificate_pdf, write_compliance_certificate_pdf
 from .citygml_scrubber import (
     audit_citygml_text,
     is_citygml_text,
@@ -83,6 +84,16 @@ from .lidar_scrubber import (
     scrub_las_file,
 )
 from .llm_proxy import ReversibleProxyEngine, create_reversible_proxy_server
+from .project_vault import (
+    PROJECT_VAULT_SCHEMA,
+    add_vault_terms,
+    init_project_vault,
+    load_project_vault,
+    restore_file_with_vault,
+    restore_text_with_vault,
+    scrub_file_with_vault,
+    vault_to_restore_map,
+)
 from .restore_vault import (
     RESTORE_MAP_SCHEMA,
     restore_dxf_text,
@@ -98,7 +109,7 @@ from .restore_vault import (
     scrub_landxml_reversible,
     scrub_text_reversible,
 )
-from .rules import ScrubPolicy, load_policy
+from .rules import ScrubPolicy, load_cad_template, load_policy
 from .shapefile_scrubber import (
     audit_dbf_bytes,
     audit_shapefile_zip_bytes,

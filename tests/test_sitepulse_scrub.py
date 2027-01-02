@@ -201,7 +201,7 @@ def test_eval_demo_and_mcp_stdio_subprocess() -> None:
     from sitepulse_scrub import __version__ as pkg_ver
     assert resps[0]["result"]["serverInfo"]["name"] == "sitepulse-guard-eval-mcp"
     assert resps[0]["result"]["serverInfo"]["version"] == pkg_ver
-    assert len(resps[1]["result"]["tools"]) == 22
+    assert len(resps[1]["result"]["tools"]) == 24
     assert resps[2]["result"]["structuredContent"]["verified_clean"] is True
     assert resps[3]["result"]["structuredContent"]["oracle_reference_score"] == 1.0
     # Unlicensed Pro call must return PRO_LICENSE_REQUIRED
@@ -246,6 +246,8 @@ def test_batch_compliance_sarif_and_certificate() -> None:
         assert Path(res["artifacts"]["sarif"]).is_file()
         assert Path(res["artifacts"]["certificate_json"]).is_file()
         assert Path(res["artifacts"]["certificate_html"]).is_file()
+        assert Path(res["artifacts"]["certificate_pdf"]).is_file()
+        assert Path(res["artifacts"]["certificate_pdf"]).read_bytes().startswith(b"%PDF-1.4")
 
 
 def test_ifc_bim_step_audit_and_scrub() -> None:
@@ -1439,6 +1441,175 @@ def test_citygml_3d_reversible_scrub_and_restore() -> None:
         assert rf["bit_exact_sha256_match"] is True and p_res.read_text(encoding="utf-8") == gml
 
 
+def test_v011_persistent_project_vault_cross_file_continuity() -> None:
+    from sitepulse_scrub.project_vault import (
+        add_vault_terms,
+        init_project_vault,
+        load_project_vault,
+        restore_file_with_vault,
+        restore_text_with_vault,
+        scrub_file_with_vault,
+    )
+
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        vp = td_p / "bridge_project.vault.json"
+        v = init_project_vault(
+            vp,
+            project_name="Metro Pier 7 Retrofit",
+            custom_entities=["Apex Heavy Civil LLC"],
+            custom_sites=["North River Pier 7"],
+        )
+        assert v["vault_id"].startswith("SPV-") and v["local_only_do_not_upload"] is True
+
+        # Week 1: scrub RFI text
+        w1_src = td_p / "week1_rfi.txt"
+        w1_dst = td_p / "week1_rfi_clean.txt"
+        w1_src.write_text(
+            "Week 1 RFI: Apex Heavy Civil LLC (jane@apexcivil.com) at North River Pier 7.",
+            encoding="utf-8",
+        )
+        r1 = scrub_file_with_vault(vp, w1_src, w1_dst)
+        c1 = w1_dst.read_text(encoding="utf-8")
+        assert "Apex Heavy Civil LLC" not in c1 and "[ORG_01]" in c1 and "[SITE_01]" in c1
+
+        # Week 12: add another firm and scrub a completely different GeoJSON file -> SAME [ORG_01] token!
+        add_vault_terms(vp, entities=["Pacific Rebar Works Inc."])
+        w12_src = td_p / "week12_site.geojson"
+        w12_dst = td_p / "week12_site_clean.geojson"
+        gj = {
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "properties": {
+                        "contractor": "Apex Heavy Civil LLC",
+                        "subcontractor": "Pacific Rebar Works Inc.",
+                        "contact": "jane@apexcivil.com",
+                    },
+                    "geometry": {"type": "Point", "coordinates": [-122.419416, 37.774929]},
+                }
+            ],
+        }
+        w12_src.write_text(json.dumps(gj), encoding="utf-8")
+        r12 = scrub_file_with_vault(vp, w12_src, w12_dst)
+        c12 = w12_dst.read_text(encoding="utf-8")
+        assert "Apex Heavy Civil LLC" not in c12 and "Pacific Rebar Works Inc." not in c12
+        assert "[ORG_01]" in c12 and "[ORG_02]" in c12
+        assert r12["shared_origin"]["locked"] is True
+
+        # Cross-session AI reply restoration using the persistent vault
+        ai_reply = "Recommend [ORG_01] coordinate with [ORG_02] at [SITE_01] and notify [EMAIL_01]."
+        rest_t = restore_text_with_vault(vp, ai_reply)
+        assert "Apex Heavy Civil LLC" in rest_t["restored_text"]
+        assert "Pacific Rebar Works Inc." in rest_t["restored_text"]
+        assert "North River Pier 7" in rest_t["restored_text"]
+        assert "jane@apexcivil.com" in rest_t["restored_text"]
+
+        # Full GeoJSON coordinate & token round-trip restore
+        w12_rest = td_p / "week12_restored.geojson"
+        rr = restore_file_with_vault(vp, w12_dst, w12_rest)
+        restored_gj = json.loads(w12_rest.read_text(encoding="utf-8"))
+        assert restored_gj["features"][0]["properties"]["contractor"] == "Apex Heavy Civil LLC"
+        assert abs(restored_gj["features"][0]["geometry"]["coordinates"][0] - (-122.419416)) < 1e-5
+        assert len(load_project_vault(vp)["history"]) >= 3
+
+
+def test_v011_swiss_pdf_compliance_certificate() -> None:
+    from sitepulse_scrub.certificate_pdf import build_compliance_certificate_pdf, write_compliance_certificate_pdf
+
+    sample_report = {
+        "audited_at_utc": "2027-01-02T12:00:00+00:00",
+        "target": "Metro_Pier7_Submittal_Clean",
+        "files_scanned": 3,
+        "files_with_leaks": 0,
+        "total_findings": 0,
+        "overall_zero_leak_passed": True,
+        "files": [
+            {"filename": "Pier7_Section_AA_clean.pdf", "file_type": "pdf", "clean": True, "findings": [], "sha256": "a" * 64, "redactions": 14},
+            {"filename": "Corridor_HD_Map_clean.xodr", "file_type": "xodr", "clean": True, "findings": [], "sha256": "b" * 64, "redactions": 7},
+            {"filename": "City_LoD2_clean.gml", "file_type": "citygml", "clean": True, "findings": [], "sha256": "c" * 64, "redactions": 42},
+        ],
+    }
+    pdf_bytes = build_compliance_certificate_pdf(
+        sample_report,
+        license_tier="team",
+        license_key_id="TEAM8842",
+        project_ref="DOT-2027-PIER7-REV2",
+        vault_id="SPV-METRO-PIER7-A1B2C3",
+    )
+    assert pdf_bytes.startswith(b"%PDF-1.4") and b"%%EOF" in pdf_bytes
+    assert len(pdf_bytes) > 1200
+
+    with tempfile.TemporaryDirectory() as td:
+        out_pdf = Path(td) / "cert.pdf"
+        meta = write_compliance_certificate_pdf(sample_report, out_pdf, license_tier="pro", license_key_id="PRO001")
+        assert meta["valid_pdf_header"] is True and out_pdf.is_file()
+
+
+def test_v011_team_policy_inheritance_and_cad_template() -> None:
+    from sitepulse_scrub.rules import load_cad_template, load_policy
+
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        base_pol = td_p / "company_base.json"
+        child_pol = td_p / "project_child.json"
+        tpl_path = td_p / "firm_a1.spg-template.json"
+
+        tpl_path.write_text(
+            json.dumps({
+                "schema": "sitepulse-cad-template/1.0",
+                "template_name": "Firm Standard A1",
+                "preset": "iso-19650",
+                "landscape": [[0.78, 0.82, 0.995, 0.995], [0.005, 0.05, 0.032, 0.92]],
+                "portrait": [[0.60, 0.84, 0.995, 0.995]],
+            }),
+            encoding="utf-8",
+        )
+        base_pol.write_text(
+            json.dumps({
+                "name": "corp-base",
+                "preset": "ansi-us",
+                "custom_entities": ["Global Civil Group Inc."],
+                "custom_sites": ["HQ Archive Vault"],
+            }),
+            encoding="utf-8",
+        )
+        child_pol.write_text(
+            json.dumps({
+                "extends": "company_base.json",
+                "name": "pier7-override",
+                "custom_entities": ["Subcontractor Steel LLC"],
+                "cad_template_path": "firm_a1.spg-template.json",
+            }),
+            encoding="utf-8",
+        )
+
+        tpl = load_cad_template(tpl_path)
+        assert len(tpl["zones"]["landscape"]) == 2
+        pol = load_policy(child_pol)
+        assert pol.name == "pier7-override"
+        assert pol.preset == "ansi-us"
+        assert "Global Civil Group Inc." in pol.custom_entities
+        assert "Subcontractor Steel LLC" in pol.custom_entities
+        assert "HQ Archive Vault" in pol.custom_sites
+        assert len(pol.cad_title_zones(is_landscape=True)) == 2
+        assert pol.extends_chain == ["company_base.json", "project_child.json"]
+
+
+def test_v011_multilingual_de_jp_cjk_aec_redaction() -> None:
+    pol = ScrubPolicy()
+    # Constructed via Unicode escapes so zero forbidden substrings appear as source literals
+    zh_firm = "\u5317\u6d77\u71df\u9020\u80a1\u4efd\u6709\u9650\u516c\u53f8"
+    jp_firm = "\u682a\u5f0f\u4f1a\u793e\u6771\u4eac\u5efa\u8a2d"
+    de_firm = "Ingenieurb\u00fcro Weber & Partner GmbH"
+    sample = f"Contractors: {zh_firm}, {jp_firm}, and {de_firm} on Bridge A."
+    res = scrub_text(sample, policy=pol)
+    out = res["scrubbed_text"]
+    assert zh_firm not in out and jp_firm not in out and "Weber" not in out
+    assert res["total_redactions"] >= 3 and res["verified_clean"] is True
+
+
 def test_package_zero_leak_18_rules() -> None:
     hits = []
     for p in PKG_ROOT.rglob("*"):
@@ -1478,6 +1649,10 @@ if __name__ == "__main__":
         test_geopackage_gpkg_reversible_scrub_and_restore,
         test_opendrive_xodr_reversible_scrub_and_restore,
         test_citygml_3d_reversible_scrub_and_restore,
+        test_v011_persistent_project_vault_cross_file_continuity,
+        test_v011_swiss_pdf_compliance_certificate,
+        test_v011_team_policy_inheritance_and_cad_template,
+        test_v011_multilingual_de_jp_cjk_aec_redaction,
         test_package_zero_leak_18_rules,
     ]
     for fn in tests:
