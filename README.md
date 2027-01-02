@@ -1,14 +1,14 @@
-# `sitepulse-scrub` — SitePulse Guard & Eval by INLUX (`v0.8.0` / Platform `v4.3`)
+# `sitepulse-scrub` — SitePulse Guard & Eval by INLUX (`v0.9.0` / Platform `v4.4`)
 
 [![Glama MCP Server](https://glama.ai/mcp/servers/inlux-studio/sitepulse-scrub/badges/card.svg)](https://glama.ai/mcp/servers/inlux-studio/sitepulse-scrub)
 
-> **100% Zero-Upload AEC Privacy Studio (Multi-PDF 200/300 DPI CAD Studio + Mixed Submittal Bundle ZIP + Local Reversible AI Restore Vault + ASPRS LiDAR `.LAS`/`.LAZ` + OGC GeoTIFF `.TIF`/`.TIFF` + ESRI Shapefile `.shp`/`.dbf`/`.prj` + buildingSMART `.BCF`/`.BCFZIP` + AutoCAD `.DXF` + Revit `.IFC` + LandXML `.xml` + Civil GIS `.GeoJSON`/`.KML`/`.KMZ` + Binary `.DWG`/`.RVT` Audit + JPEG EXIF) + Zero-Dependency Local Reversible LLM Proxy (`sitepulse-scrub proxy`), 18-Tool Local MCP Server & Civil VLM Eval Harness.**
+> **100% Zero-Upload 15-Format AEC Privacy Studio (Multi-PDF 200/300 DPI CAD Studio + Mixed Submittal Bundle ZIP + Local Reversible AI Restore Vault + ASTM E57 `.E57` Terrestrial LiDAR + OGC GeoPackage `.GPKG` SQLite GIS + ASPRS LiDAR `.LAS`/`.LAZ` + OGC GeoTIFF `.TIF`/`.TIFF` + ESRI Shapefile `.shp`/`.dbf`/`.prj` + buildingSMART `.BCF`/`.BCFZIP` + AutoCAD `.DXF` + Revit `.IFC` + LandXML `.xml` + Civil GIS `.GeoJSON`/`.KML`/`.KMZ` + Binary `.DWG`/`.RVT` Audit + JPEG EXIF) + Zero-Dependency Local Reversible LLM Proxy (`sitepulse-scrub proxy`), 20-Tool Local MCP Server & Civil VLM Eval Harness.**
 
 Stop leaking GPS coordinates, State Plane / UTM survey origins, rotated 90° `DRAWN BY` / plot-date margin stamps, project owner titles, monochrome or red/blue PE seals, AutoCAD `XREF` paths & title-block `ATTRIB` tags, Revit `BasicFileInfo` usernames & Central Model paths, `IFCSITE` DMS coordinates, worker faces, or contract IDs when feeding construction photos, CAD PDFs, `.dxf`/`.dwg` drawings, BIM `.ifc`/`.rvt` models, LandXML terrain surveys, `.geojson`/`.kml`/`.kmz` layers, and field RFI logs into ChatGPT, Claude, Gemini, or custom VLMs — **and restore AI replies or AI-edited geometry back to real project names and national coordinates in 1 click using a never-uploaded local `sitepulse_restore_map.json`.**
 
 ## Try & Inspect on Glama MCP Directory
 
-Browse all 18 local / 15 edge tools, inspect schemas, verify security/quality scores, and test SitePulse Guard before installing locally via our verified [Glama MCP Server Listing](https://glama.ai/mcp/servers/inlux-studio/sitepulse-scrub) and [Glama Remote MCP Connector](https://glama.ai/mcp/connectors/com.sitepulsefoundry.starter/sitepulse-guard-eval):
+Browse all 20 local / 17 edge tools, inspect schemas, verify security/quality scores, and test SitePulse Guard before installing locally via our verified [Glama MCP Server Listing](https://glama.ai/mcp/servers/inlux-studio/sitepulse-scrub) and [Glama Remote MCP Connector](https://glama.ai/mcp/connectors/com.sitepulsefoundry.starter/sitepulse-guard-eval):
 
 - Inspect all tool definitions and parameters (`restore_scrubbed_output`, `audit_aec_asset`, `scrub_gis_geojson_kml`, `scrub_ifc_bim`, `scrub_dxf_cad`, `scrub_landxml_survey`, `audit_cad_binary_metadata`, `strip_image_metadata`, `scrub_aec_text`, `eval_aec_benchmark`, and Pro CAD/photo redaction tools)
 - Connect instantly to the hosted zero-install Streamable HTTP endpoint (`https://starter.sitepulsefoundry.com/mcp`) or run 100% air-gapped via local stdio (`pip install sitepulse-scrub`)
@@ -21,10 +21,11 @@ Browse all 18 local / 15 edge tools, inspect schemas, verify security/quality sc
 - **Zero-Upload AutoCAD `.DXF` Redactor & XREF Path Scrubber (100% vector geometry intact)**: [https://starter.sitepulsefoundry.com/#dxf-scrubber](https://starter.sitepulsefoundry.com/#dxf-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/dxf-cad-redaction/))
 - **Zero-Upload Revit / ArchiCAD / Tekla `.IFC` BIM Scrubber (3D geometry 100% intact)**: [https://starter.sitepulsefoundry.com/#ifc-scrubber](https://starter.sitepulsefoundry.com/#ifc-scrubber) ([Guide](https://starter.sitepulsefoundry.com/vs/bim-ifc-redaction/))
 - **Compliance Playbooks**: [CMMC & DOT Air-Gapped Redaction](https://starter.sitepulsefoundry.com/vs/cmmc-dot-cad-redaction/) · [EU AI Act & GDPR AEC Gate](https://starter.sitepulsefoundry.com/vs/eu-ai-act-aec-compliance/)
-- **NEW in v0.8.0 / v4.3 — O(1) ASPRS LiDAR (`.LAS`/`.LAZ`) Point Cloud & OGC GeoTIFF (`.TIF`/`.TIFF`) Drone Orthophoto Reversible Scrubbers (Bit-Exact SHA-256 Restore, 0% Pixel/Point Loss)**: [LiDAR Point Cloud Guide](https://starter.sitepulsefoundry.com/vs/lidar-las-pointcloud-redaction/) · [GeoTIFF Drone Guide](https://starter.sitepulsefoundry.com/vs/geotiff-drone-orthophoto-redaction/)
+- **NEW in v0.9.0 / v4.4 — Zero-Dependency ASTM E57 (`.E57`) Terrestrial LiDAR & OGC GeoPackage (`.GPKG` SQLite 3 + Native R-Tree) Reversible Scrubbers (Bit-Exact SHA-256 & AI-Edited Live Restore)**: [ASTM E57 Guide](https://starter.sitepulsefoundry.com/vs/e57-pointcloud-redaction/) · [GeoPackage .GPKG Guide](https://starter.sitepulsefoundry.com/vs/geopackage-gpkg-redaction/)
+- **v0.8.0 / v4.3 — O(1) ASPRS LiDAR (`.LAS`/`.LAZ`) Point Cloud & OGC GeoTIFF (`.TIF`/`.TIFF`) Drone Orthophoto Reversible Scrubbers (Bit-Exact SHA-256 Restore, 0% Pixel/Point Loss)**: [LiDAR Point Cloud Guide](https://starter.sitepulsefoundry.com/vs/lidar-las-pointcloud-redaction/) · [GeoTIFF Drone Guide](https://starter.sitepulsefoundry.com/vs/geotiff-drone-orthophoto-redaction/)
 - **v0.7.0 / v4.2 — Binary ESRI Shapefile (`.shp`/`.dbf`/`.prj`) & buildingSMART `.BCF`/`.BCFZIP` Reversible Scrubbers + Transparent Local Reversible LLM Proxy (`sitepulse-scrub proxy`)**: [Shapefile Guide](https://starter.sitepulsefoundry.com/vs/shapefile-gis-redaction/) · [BCF BIM Guide](https://starter.sitepulsefoundry.com/vs/bcf-bim-issue-redaction/)
-- **Remote Streamable HTTP MCP Endpoint (Official Global MCP Registry ACTIVE · 15 Tools)**: `https://starter.sitepulsefoundry.com/mcp`
-- **Local Air-Gapped Stdio MCP Server (18 Tools incl. `scrub_lidar_las`, `scrub_geotiff_raster`, `scrub_shapefile_gis`, `scrub_bcf_bim_issues`, `restore_scrubbed_output`, `scrub_gis_geojson_kml`, `scrub_landxml_survey`, `audit_cad_binary_metadata`, `scrub_dxf_cad`, `scrub_ifc_bim`)**: `python -m sitepulse_scrub mcp`
+- **Remote Streamable HTTP MCP Endpoint (Official Global MCP Registry ACTIVE · 17 Tools)**: `https://starter.sitepulsefoundry.com/mcp`
+- **Local Air-Gapped Stdio MCP Server (20 Tools incl. `scrub_e57_pointcloud`, `scrub_geopackage_gpkg`, `scrub_lidar_las`, `scrub_geotiff_raster`, `scrub_shapefile_gis`, `scrub_bcf_bim_issues`, `restore_scrubbed_output`, `scrub_gis_geojson_kml`, `scrub_landxml_survey`, `audit_cad_binary_metadata`, `scrub_dxf_cad`, `scrub_ifc_bim`)**: `python -m sitepulse_scrub mcp`
 - **LLM / Agent Discovery**: [`/llms.txt`](https://starter.sitepulsefoundry.com/llms.txt) · [`/.well-known/ai-catalog.json`](https://starter.sitepulsefoundry.com/.well-known/ai-catalog.json) · [`/mcp/server-card.json`](https://starter.sitepulsefoundry.com/mcp/server-card.json) · [`/.well-known/agent-card.json`](https://starter.sitepulsefoundry.com/.well-known/agent-card.json) · [`/openapi.json`](https://starter.sitepulsefoundry.com/openapi.json)
 
 ---
@@ -34,7 +35,7 @@ Browse all 18 local / 15 edge tools, inspect schemas, verify security/quality sc
 ```bash
 pip install sitepulse-scrub
 # Or direct zero-dependency wheel mirror:
-# pip install https://starter.sitepulsefoundry.com/releases/sitepulse_scrub-0.8.0-py3-none-any.whl
+# pip install https://starter.sitepulsefoundry.com/releases/sitepulse_scrub-0.9.0-py3-none-any.whl
 
 sitepulse-scrub --version
 python -m sitepulse_scrub eval --demo

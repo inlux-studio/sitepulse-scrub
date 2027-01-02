@@ -16,8 +16,10 @@ from typing import Any
 from .bcf_scrubber import audit_bcf_zip_bytes, is_bcf_zip_bytes
 from .cad_binary_audit import inspect_dwg_binary, inspect_rvt_binary
 from .dxf_scrubber import audit_dxf_text
+from .e57_scrubber import audit_e57_bytes, is_e57_bytes
 from .geojson_scrubber import audit_gis_text, audit_kmz_bytes, is_geojson_text, is_kml_text, is_kmz_bytes
 from .geotiff_scrubber import audit_geotiff_bytes, is_tiff_bytes
+from .gpkg_scrubber import audit_gpkg_bytes, is_gpkg_bytes
 from .ifc_scrubber import audit_ifc_text
 from .landxml_scrubber import audit_landxml_text, is_landxml_text
 from .lidar_scrubber import audit_las_bytes, is_las_bytes
@@ -34,6 +36,8 @@ LANDXML_EXTS = {".landxml"}
 GIS_EXTS = {".geojson", ".kml", ".kmz"}
 LIDAR_EXTS = {".las", ".laz"}
 GEOTIFF_EXTS = {".tif", ".tiff"}
+E57_EXTS = {".e57"}
+GPKG_EXTS = {".gpkg"}
 BCF_EXTS = {".bcf", ".bcfzip"}
 ARCHIVE_EXTS = {".zip"}
 DWG_EXTS = {".dwg"}
@@ -260,6 +264,27 @@ def audit_file(path: str | Path, *, policy: ScrubPolicy | None = None) -> dict[s
             for f in tif_rep["findings"]
         ]
         result["clean"] = tif_rep["verified_clean"]
+        return result
+
+    if ext in E57_EXTS or is_e57_bytes(raw):
+        e57_rep = audit_e57_bytes(raw, filename=p.name)
+        result["asset_type"] = "e57"
+        result["findings"] = [
+            {"rule": f["category"], "severity": "error", "message": f["detail"]}
+            for f in e57_rep["findings"]
+        ]
+        result["clean"] = e57_rep["verified_clean"]
+        return result
+
+    if ext in GPKG_EXTS or is_gpkg_bytes(raw):
+        ents = list(policy.custom_entities) if policy else None
+        gpkg_rep = audit_gpkg_bytes(raw, filename=p.name, custom_entities=ents)
+        result["asset_type"] = "gpkg"
+        result["findings"] = [
+            {"rule": f["category"], "severity": "error", "message": f["detail"]}
+            for f in gpkg_rep["findings"]
+        ]
+        result["clean"] = gpkg_rep["verified_clean"]
         return result
 
     if ext in BCF_EXTS or (ext in ARCHIVE_EXTS and is_bcf_zip_bytes(raw)):

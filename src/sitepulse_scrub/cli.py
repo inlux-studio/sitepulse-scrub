@@ -11,10 +11,12 @@ from .batch_compliance import audit_path, batch_scrub_directory, to_sarif_210
 from .bcf_scrubber import scrub_bcf_file
 from .cad_binary_audit import audit_cad_binary_file
 from .dxf_scrubber import scrub_dxf_file
+from .e57_scrubber import scrub_e57_file
 from .eval_runner import evaluate_predictions, load_jsonl, load_open_tasks, run_demo_benchmark
 from .exif_stripper import strip_jpeg_file
 from .geojson_scrubber import scrub_gis_file
 from .geotiff_scrubber import scrub_geotiff_file
+from .gpkg_scrubber import scrub_gpkg_file
 from .ifc_scrubber import scrub_ifc_file, scrub_ifc_text
 from .landxml_scrubber import scrub_landxml_file
 from .licensing import verify_license
@@ -196,6 +198,19 @@ def main(argv: list[str] | None = None) -> int:
     p_tif.add_argument("src", type=Path)
     p_tif.add_argument("-o", "--out", type=Path, required=True)
     p_tif.add_argument("--restore-map", type=Path, default=None, help="Save local-only restore vault JSON for bit-exact SHA-256 lossless GeoTIFF restore.")
+
+    # scrub-e57
+    p_e57 = sub.add_parser("scrub-e57", help="Zero-dependency ASTM E57 (.e57) terrestrial LiDAR point-cloud pose/CRS/scanner-serial scrubber with ASTM CRC-32C & bit-exact restore.")
+    p_e57.add_argument("src", type=Path)
+    p_e57.add_argument("-o", "--out", type=Path, required=True)
+    p_e57.add_argument("--restore-map", type=Path, default=None, help="Save local-only restore vault JSON for bit-exact SHA-256 lossless E57 restore.")
+
+    # scrub-gpkg
+    p_gpkg = sub.add_parser("scrub-gpkg", help="Zero-dependency OGC GeoPackage (.gpkg) SQLite geometry/R-Tree/CRS/ISO-metadata & PII scrubber with reversible restore.")
+    p_gpkg.add_argument("src", type=Path)
+    p_gpkg.add_argument("-o", "--out", type=Path, required=True)
+    p_gpkg.add_argument("--policy", type=Path, default=None)
+    p_gpkg.add_argument("--restore-map", type=Path, default=None, help="Save local-only restore vault JSON for lossless GeoPackage coordinate, CRS & token restore.")
 
     # proxy
     p_prx = sub.add_parser("proxy", help="Start local 127.0.0.1 transparent reversible LLM privacy proxy (OpenAI / Anthropic / Claude Code / Cursor).")
@@ -392,6 +407,23 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "scrub-geotiff":
             res = scrub_geotiff_file(args.src, args.out, reversible=bool(args.restore_map), restore_map_out=args.restore_map)
+            _dump({k: v for k, v in res.items() if k != "restore_map"})
+            return 0 if res["verified_clean"] else 2
+
+        if args.cmd == "scrub-e57":
+            res = scrub_e57_file(args.src, args.out, reversible=bool(args.restore_map), restore_map_out=args.restore_map)
+            _dump({k: v for k, v in res.items() if k != "restore_map"})
+            return 0 if res["verified_clean"] else 2
+
+        if args.cmd == "scrub-gpkg":
+            pol = load_policy(args.policy)
+            res = scrub_gpkg_file(
+                args.src,
+                args.out,
+                custom_entities=list(pol.custom_entities) if pol else None,
+                reversible=bool(args.restore_map),
+                restore_map_out=args.restore_map,
+            )
             _dump({k: v for k, v in res.items() if k != "restore_map"})
             return 0 if res["verified_clean"] else 2
 

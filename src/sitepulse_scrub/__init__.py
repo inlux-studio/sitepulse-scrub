@@ -7,7 +7,7 @@ native JSON-RPC 2.0 Model Context Protocol (MCP) stdio server.
 """
 from __future__ import annotations
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 __brand__ = "SitePulse by INLUX"
 
 from .bcf_scrubber import (
@@ -33,6 +33,13 @@ from .cad_binary_audit import (
     inspect_rvt_binary,
 )
 from .dxf_scrubber import audit_dxf_text, scrub_dxf_file, scrub_dxf_text
+from .e57_scrubber import (
+    audit_e57_bytes,
+    is_e57_bytes,
+    restore_e57_bytes,
+    scrub_e57_bytes,
+    scrub_e57_file,
+)
 from .exif_stripper import strip_jpeg_bytes, strip_jpeg_file
 from .geojson_scrubber import (
     audit_gis_text,
@@ -50,6 +57,13 @@ from .geotiff_scrubber import (
     restore_geotiff_bytes,
     scrub_geotiff_bytes,
     scrub_geotiff_file,
+)
+from .gpkg_scrubber import (
+    audit_gpkg_bytes,
+    is_gpkg_bytes,
+    restore_gpkg_bytes,
+    scrub_gpkg_bytes,
+    scrub_gpkg_file,
 )
 from .ifc_scrubber import audit_ifc_text, scrub_ifc_file, scrub_ifc_text
 from .landxml_scrubber import audit_landxml_text, is_landxml_text, scrub_landxml_file, scrub_landxml_text
@@ -100,9 +114,11 @@ __all__ = [
     "audit_cad_binary_file",
     "audit_dbf_bytes",
     "audit_dxf_text",
+    "audit_e57_bytes",
     "audit_file",
     "audit_geotiff_bytes",
     "audit_gis_text",
+    "audit_gpkg_bytes",
     "audit_ifc_text",
     "audit_kmz_bytes",
     "audit_landxml_text",
@@ -117,7 +133,9 @@ __all__ = [
     "inspect_pdf_binary",
     "inspect_rvt_binary",
     "is_bcf_zip_bytes",
+    "is_e57_bytes",
     "is_geojson_text",
+    "is_gpkg_bytes",
     "is_kml_text",
     "is_kmz_bytes",
     "is_landxml_text",
@@ -127,9 +145,11 @@ __all__ = [
     "load_policy",
     "restore_bcf_zip_bytes",
     "restore_dxf_text",
+    "restore_e57_bytes",
     "restore_file",
     "restore_geotiff_bytes",
     "restore_gis_text",
+    "restore_gpkg_bytes",
     "restore_ifc_text",
     "restore_kmz_bytes",
     "restore_landxml_text",
@@ -142,11 +162,15 @@ __all__ = [
     "scrub_dxf_file",
     "scrub_dxf_reversible",
     "scrub_dxf_text",
+    "scrub_e57_bytes",
+    "scrub_e57_file",
     "scrub_geotiff_bytes",
     "scrub_geotiff_file",
     "scrub_gis_file",
     "scrub_gis_reversible",
     "scrub_gis_text",
+    "scrub_gpkg_bytes",
+    "scrub_gpkg_file",
     "scrub_ifc_file",
     "scrub_ifc_reversible",
     "scrub_ifc_text",

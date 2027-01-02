@@ -1,14 +1,14 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.sitepulsefoundry.starter/sitepulse-guard-eval",
-  "description": "AEC/Civil AI privacy scrubber, Reversible Restore Vault & local LLM Proxy (CAD PDF, ASPRS LiDAR .LAS/.LAZ, OGC GeoTIFF .TIF, ESRI Shapefile, buildingSMART BCF, DXF, IFC, LandXML, GeoJSON/KML/KMZ, DWG/RVT audit, EXIF/GPS) MCP by SitePulse by INLUX.",
-  "version": "4.3.0",
+  "description": "15-format AEC/Civil AI privacy scrubber, Reversible Restore Vault & local LLM Proxy (CAD PDF, ASTM E57, OGC GeoPackage .GPKG, ASPRS LiDAR .LAS/.LAZ, OGC GeoTIFF, ESRI Shapefile, BCF, DXF, IFC, LandXML, GeoJSON/KML/KMZ, DWG/RVT, EXIF) MCP by SitePulse by INLUX.",
+  "version": "4.4.0",
   "websiteUrl": "https://starter.sitepulsefoundry.com/",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "sitepulse-scrub",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

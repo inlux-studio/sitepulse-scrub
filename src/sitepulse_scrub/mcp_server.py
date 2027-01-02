@@ -16,9 +16,11 @@ from .bcf_scrubber import scrub_bcf_file, scrub_bcf_markup_text
 from .binary_audit import audit_file
 from .cad_binary_audit import audit_cad_binary_file, inspect_cad_binary_bytes
 from .dxf_scrubber import scrub_dxf_file, scrub_dxf_text
+from .e57_scrubber import audit_e57_bytes, scrub_e57_file
 from .eval_runner import evaluate_predictions, load_open_tasks, run_demo_benchmark
 from .exif_stripper import strip_jpeg_file
 from .geotiff_scrubber import audit_geotiff_bytes, scrub_geotiff_file
+from .gpkg_scrubber import audit_gpkg_bytes, scrub_gpkg_file
 from .lidar_scrubber import audit_las_bytes, scrub_las_file
 from .geojson_scrubber import scrub_gis_file, scrub_gis_text
 from .ifc_scrubber import audit_ifc_text, scrub_ifc_file, scrub_ifc_text
@@ -416,6 +418,47 @@ MCP_TOOLS: list[dict[str, Any]] = [
         },
         "annotations": {"title": "Scrub OGC GeoTIFF (.tif/.tiff)", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
+    {
+        "name": "scrub_e57_pointcloud",
+        "description": (
+            "Zero-dependency ASTM E57 (.e57 / ASTM E2807) terrestrial laser scan (FARO, Leica, Trimble, Riegl) reversible privacy scrubber. "
+            "Leaves binary CompressedVector 3D point data untouched (O(XML) speed), shifts multi-station <pose> & <cartesianBounds> "
+            "to local (0,0), scrubs GUIDs, WKT coordinateMetadata, scanner vendor/model/serial & timestamps, recomputes ASTM CRC-32C pages, "
+            "and optionally emits a local-only restore vault for 100% bit-exact SHA-256 lossless restore."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_path": {"type": "string", "description": "Path to local .e57 terrestrial point cloud."},
+                "dst_path": {"type": "string", "description": "Output path for scrubbed .e57 archive."},
+                "reversible": {"type": "boolean", "default": False},
+                "restore_map_path": {"type": "string"},
+            },
+            "required": ["src_path"],
+        },
+        "annotations": {"title": "Scrub ASTM E57 Terrestrial Point Cloud (.e57)", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "scrub_geopackage_gpkg",
+        "description": (
+            "Zero-dependency OGC GeoPackage (.gpkg / SQLite 3) geospatial database reversible privacy scrubber. "
+            "Shifts all WKB feature geometries (Point/Line/Polygon/Multi* 2D/Z/M/ZM), GP envelopes, gpkg_contents bounds & "
+            "native SQLite R-Tree spatial indexes to local (0,0), neutralizes custom EPSG/WKT CRS & ISO metadata, redacts PII/owner/parcel "
+            "text attributes, and optionally emits a local-only restore vault supporting both bit-exact and AI-edited live restore."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_path": {"type": "string", "description": "Path to local .gpkg GeoPackage."},
+                "dst_path": {"type": "string", "description": "Output path for scrubbed .gpkg."},
+                "custom_entities": {"type": "array", "items": {"type": "string"}},
+                "reversible": {"type": "boolean", "default": False},
+                "restore_map_path": {"type": "string"},
+            },
+            "required": ["src_path"],
+        },
+        "annotations": {"title": "Scrub OGC GeoPackage (.gpkg)", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
 ]
 
 
@@ -783,6 +826,33 @@ class SitePulseMCPHandler:
                 res = scrub_geotiff_file(
                     src,
                     dst,
+                    reversible=bool(args.get("reversible", False)) or bool(args.get("restore_map_path")),
+                    restore_map_out=args.get("restore_map_path"),
+                )
+                return self._wrap(res)
+
+            if name == "scrub_e57_pointcloud":
+                src = str(args.get("src_path") or "")
+                if not src:
+                    return self._wrap({"error": "src_path is required"}, is_error=True)
+                dst = args.get("dst_path") or (src + ".clean.e57")
+                res = scrub_e57_file(
+                    src,
+                    dst,
+                    reversible=bool(args.get("reversible", False)) or bool(args.get("restore_map_path")),
+                    restore_map_out=args.get("restore_map_path"),
+                )
+                return self._wrap(res)
+
+            if name == "scrub_geopackage_gpkg":
+                src = str(args.get("src_path") or "")
+                if not src:
+                    return self._wrap({"error": "src_path is required"}, is_error=True)
+                dst = args.get("dst_path") or (src + ".clean.gpkg")
+                res = scrub_gpkg_file(
+                    src,
+                    dst,
+                    custom_entities=list(args.get("custom_entities") or []) or None,
                     reversible=bool(args.get("reversible", False)) or bool(args.get("restore_map_path")),
                     restore_map_out=args.get("restore_map_path"),
                 )

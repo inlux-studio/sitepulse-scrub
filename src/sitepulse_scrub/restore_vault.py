@@ -1562,6 +1562,20 @@ def restore_file(
         dst.write_bytes(res["restored_bytes"])
         out = dict(res)
         out.pop("restored_bytes", None)
+    elif ext == ".e57" or rmap.get("format") == "e57":
+        from .e57_scrubber import restore_e57_bytes
+        fmap = (rmap.get("files") or {}).get(src.name) or rmap
+        res = restore_e57_bytes(raw_bytes, fmap, filename=src.name)
+        dst.write_bytes(res["restored_bytes"])
+        out = dict(res)
+        out.pop("restored_bytes", None)
+    elif ext == ".gpkg" or rmap.get("format") == "gpkg":
+        from .gpkg_scrubber import restore_gpkg_bytes
+        fmap = (rmap.get("files") or {}).get(src.name) or rmap
+        res = restore_gpkg_bytes(raw_bytes, fmap, filename=src.name)
+        dst.write_bytes(res["restored_bytes"])
+        out = dict(res)
+        out.pop("restored_bytes", None)
     elif ext == ".kmz" or is_kmz_bytes(raw_bytes):
         res = restore_kmz_bytes(raw_bytes, rmap, filename=src.name)
         dst.write_bytes(res["restored_kmz_bytes"])

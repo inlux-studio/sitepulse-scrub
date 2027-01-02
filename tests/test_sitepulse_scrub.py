@@ -201,7 +201,7 @@ def test_eval_demo_and_mcp_stdio_subprocess() -> None:
     from sitepulse_scrub import __version__ as pkg_ver
     assert resps[0]["result"]["serverInfo"]["name"] == "sitepulse-guard-eval-mcp"
     assert resps[0]["result"]["serverInfo"]["version"] == pkg_ver
-    assert len(resps[1]["result"]["tools"]) == 18
+    assert len(resps[1]["result"]["tools"]) == 20
     assert resps[2]["result"]["structuredContent"]["verified_clean"] is True
     assert resps[3]["result"]["structuredContent"]["oracle_reference_score"] == 1.0
     # Unlicensed Pro call must return PRO_LICENSE_REQUIRED
@@ -1137,6 +1137,162 @@ def test_geotiff_raster_reversible_scrub_and_restore() -> None:
         assert rf["bit_exact_sha256_match"] is True and p_res.read_bytes() == raw_tif
 
 
+def test_e57_terrestrial_lidar_reversible_scrub_and_restore() -> None:
+    import hashlib
+    import struct
+    from sitepulse_scrub.e57_scrubber import audit_e57_bytes, crc32c, is_e57_bytes, restore_e57_bytes, scrub_e57_bytes
+    from sitepulse_scrub.restore_vault import restore_file
+
+    xml_str = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<e57Root type="Structure" xmlns="http://www.astm.org/COMMIT/E57/2010-e57-v1.0">'
+        '<formatName type="String"><![CDATA[ASTM E57 3D Imaging Data File]]></formatName>'
+        '<guid type="String"><![CDATA[{11111111-2222-3333-4444-555555555555}]]></guid>'
+        '<versionMajor type="Integer">1</versionMajor><versionMinor type="Integer">0</versionMinor>'
+        '<e57LibraryVersion type="String"><![CDATA[Leica Cyclone 2026]]></e57LibraryVersion>'
+        '<coordinateMetadata type="String"><![CDATA[PROJCS["NAD83 / UTM zone 10N",AUTHORITY["EPSG","26910"]]]]></coordinateMetadata>'
+        '<creationDateTime type="Structure"><dateTimeValue type="Float">1450000000.5</dateTimeValue></creationDateTime>'
+        '<data3D type="Vector"><vectorChild type="Structure">'
+        '<guid type="String"><![CDATA[{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}]]></guid>'
+        '<name type="String"><![CDATA[Pier7_Station_01]]></name>'
+        '<description type="String"><![CDATA[Scanned by jane.doe@apexcivil.com at C:\\Users\\jsmith\\Pier7]]></description>'
+        '<sensorVendor type="String"><![CDATA[Leica Geosystems]]></sensorVendor>'
+        '<sensorModel type="String"><![CDATA[RTC360]]></sensorModel>'
+        '<sensorSerialNumber type="String"><![CDATA[SN-RTC-998811]]></sensorSerialNumber>'
+        '<pose type="Structure"><translation type="Structure">'
+        '<x type="Float">551100.25</x><y type="Float">4181200.50</y><z type="Float">18.45</z>'
+        '</translation></pose>'
+        '<cartesianBounds type="Structure">'
+        '<xMinimum type="Float">551100.25</xMinimum><xMaximum type="Float">551220.25</xMaximum>'
+        '<yMinimum type="Float">4181200.50</yMinimum><yMaximum type="Float">4181245.50</yMaximum>'
+        '<zMinimum type="Float">18.45</zMinimum><zMaximum type="Float">29.10</zMaximum>'
+        '</cartesianBounds>'
+        '<points type="CompressedVector" fileOffset="48" recordCount="2"/>'
+        '</vectorChild></data3D></e57Root>'
+    )
+    xml_bytes = xml_str.encode("utf-8")
+    page_sz = 1024
+    payload_sz = page_sz - 4
+    bin_blob = b"\x01\x02\x03\x04" * 16  # 64B mock compressed vector bytes after 48B header
+    xml_off = 48 + len(bin_blob)
+    logical = bytearray(b"\x00" * 48) + bytearray(bin_blob) + bytearray(xml_bytes)
+    pages = bytearray()
+    for pos in range(0, len(logical), payload_sz):
+        ch = bytearray(logical[pos : pos + payload_sz])
+        if len(ch) < payload_sz:
+            ch.extend(b"\x00" * (payload_sz - len(ch)))
+        pages.extend(ch)
+        pages.extend(struct.pack(">I", crc32c(ch)))
+    struct.pack_into("<8sIIQQQQ", pages, 0, b"ASTM-E57", 1, 0, len(pages), xml_off, len(xml_bytes), page_sz)
+    struct.pack_into(">I", pages, payload_sz, crc32c(pages[:payload_sz]))
+    raw_e57 = bytes(pages)
+
+    assert is_e57_bytes(raw_e57)
+    pre = audit_e57_bytes(raw_e57, filename="pier7_tls.e57")
+    assert pre["verified_clean"] is False and pre["xml_crc_errors"] == 0 and pre["finding_count"] >= 8, pre
+
+    res = scrub_e57_bytes(raw_e57, filename="pier7_tls.e57", reversible=True)
+    assert res["verified_clean"] is True and res["xml_crc_errors_after"] == 0 and res["coordinate_shift_applied"] is True, res
+    clean_e57 = res["scrubbed_bytes"]
+    assert clean_e57[48 : 48 + len(bin_blob)] == bin_blob  # CompressedVector untouched
+    assert b"SN-RTC-998811" not in clean_e57 and b"jane.doe@apexcivil.com" not in clean_e57 and b"26910" not in clean_e57
+
+    rest = restore_e57_bytes(clean_e57, res["restore_map"], filename="pier7_tls.e57")
+    assert rest["bit_exact_sha256_match"] is True and rest["restored_bytes"] == raw_e57
+    assert hashlib.sha256(rest["restored_bytes"]).hexdigest() == hashlib.sha256(raw_e57).hexdigest()
+
+    with tempfile.TemporaryDirectory() as td:
+        p_raw, p_cln, p_map, p_res = Path(td) / "a.e57", Path(td) / "b.e57", Path(td) / "m.json", Path(td) / "c.e57"
+        p_raw.write_bytes(raw_e57)
+        assert audit_file(p_raw)["asset_type"] == "e57" and audit_file(p_raw)["clean"] is False
+        p_cln.write_bytes(clean_e57)
+        assert audit_file(p_cln)["clean"] is True
+        p_map.write_text(json.dumps(res["restore_map"]), encoding="utf-8")
+        rf = restore_file(p_cln, p_map, p_res)
+        assert rf["bit_exact_sha256_match"] is True and p_res.read_bytes() == raw_e57
+
+
+def test_geopackage_gpkg_reversible_scrub_and_restore() -> None:
+    import sqlite3
+    import struct
+    from sitepulse_scrub.gpkg_scrubber import audit_gpkg_bytes, is_gpkg_bytes, restore_gpkg_bytes, scrub_gpkg_bytes
+    from sitepulse_scrub.restore_vault import restore_file
+
+    def _mk_gp_point(srs_id: int, x: float, y: float) -> bytes:
+        # GP magic, ver=0, flags=0x03 (LE + XY envelope), srs_id, envelope (minx,maxx,miny,maxy), WKB Point (LE, type=1)
+        return (
+            b"GP\x00\x03"
+            + struct.pack("<i", srs_id)
+            + struct.pack("<dddd", x, x, y, y)
+            + struct.pack("<BIdd", 1, 1, x, y)
+        )
+
+    with tempfile.TemporaryDirectory() as td:
+        dbp = Path(td) / "utility.gpkg"
+        con = sqlite3.connect(str(dbp))
+        con.execute("PRAGMA application_id = 1196444487")  # 'GPKG'
+        con.execute("CREATE TABLE gpkg_spatial_ref_sys (srs_name TEXT, srs_id INTEGER PRIMARY KEY, organization TEXT, organization_coordsys_id INTEGER, definition TEXT, description TEXT)")
+        con.execute("INSERT INTO gpkg_spatial_ref_sys VALUES ('Undefined Cartesian', -1, 'NONE', -1, 'undefined', '')")
+        con.execute("INSERT INTO gpkg_spatial_ref_sys VALUES ('Undefined Geographic', 0, 'NONE', 0, 'undefined', '')")
+        con.execute("INSERT INTO gpkg_spatial_ref_sys VALUES ('WGS 84', 4326, 'EPSG', 4326, 'GEOGCS[\"WGS 84\"]', '')")
+        con.execute("INSERT INTO gpkg_spatial_ref_sys VALUES ('NAD83 / UTM 10N', 26910, 'EPSG', 26910, 'PROJCS[\"NAD83 / UTM 10N\",AUTHORITY[\"EPSG\",\"26910\"]]', 'Site CRS')")
+        con.execute("CREATE TABLE gpkg_contents (table_name TEXT PRIMARY KEY, data_type TEXT, identifier TEXT, description TEXT, last_change DATETIME, min_x DOUBLE, min_y DOUBLE, max_x DOUBLE, max_y DOUBLE, srs_id INTEGER)")
+        con.execute("INSERT INTO gpkg_contents VALUES ('manholes', 'features', 'manholes', 'Apex Civil Sewer Corridor', '2027-01-01T00:00:00Z', 551100.25, 4181200.50, 551220.25, 4181245.50, 26910)")
+        con.execute("CREATE TABLE gpkg_geometry_columns (table_name TEXT, column_name TEXT, geometry_type_name TEXT, srs_id INTEGER, z TINYINT, m TINYINT)")
+        con.execute("INSERT INTO gpkg_geometry_columns VALUES ('manholes', 'geom', 'POINT', 26910, 0, 0)")
+        con.execute("CREATE TABLE gpkg_metadata (id INTEGER PRIMARY KEY, md_scope TEXT, md_standard_uri TEXT, mime_type TEXT, metadata TEXT)")
+        con.execute("INSERT INTO gpkg_metadata VALUES (1, 'dataset', 'http://iso', 'text/xml', '<gmd:author>jane.doe@apexcivil.com</gmd:author>')")
+        con.execute("CREATE TABLE manholes (fid INTEGER PRIMARY KEY, geom BLOB, diameter_mm INTEGER, owner_name TEXT, notes TEXT)")
+        con.execute("INSERT INTO manholes VALUES (1, ?, 1200, 'John Q. Landowner', 'Surveyed by jane.doe@apexcivil.com for Apex Civil LLC')", (_mk_gp_point(26910, 551100.25, 4181200.50),))
+        con.execute("INSERT INTO manholes VALUES (2, ?, 1500, 'Pacific Port Trust', 'C:\\Users\\jsmith\\manholes.gpkg')", (_mk_gp_point(26910, 551220.25, 4181245.50),))
+        con.commit()
+        con.close()
+        raw_gpkg = dbp.read_bytes()
+
+        assert is_gpkg_bytes(raw_gpkg)
+        pre = audit_gpkg_bytes(raw_gpkg, filename="utility.gpkg", custom_entities=["Apex Civil LLC"])
+        assert pre["verified_clean"] is False and pre["finding_count"] >= 5, pre
+
+        res = scrub_gpkg_bytes(raw_gpkg, filename="utility.gpkg", custom_entities=["Apex Civil LLC"], reversible=True)
+        assert res["verified_clean"] is True and res["coordinate_shift_applied"] is True, res
+        clean_gpkg = res["scrubbed_bytes"]
+        assert res["redactions_by_category"]["vertices_shifted"] == 2
+        assert res["redactions_by_category"]["attributes_scrubbed"] >= 4
+
+        # Verify bit-exact restore on unmodified scrubbed .gpkg
+        rest = restore_gpkg_bytes(clean_gpkg, res["restore_map"], filename="utility.gpkg")
+        assert rest["bit_exact_sha256_match"] is True and rest["restored_bytes"] == raw_gpkg
+
+        # Verify live SQLite geometric + token restore after AI adds an engineering note
+        p_ai = Path(td) / "ai_edited.gpkg"
+        p_ai.write_bytes(clean_gpkg)
+        c2 = sqlite3.connect(str(p_ai))
+        c2.execute("CREATE TABLE ai_review (summary TEXT)")
+        c2.execute("INSERT INTO ai_review VALUES ('Hydraulic capacity verified for 1200mm/1500mm mains')")
+        c2.commit()
+        c2.close()
+        rest_live = restore_gpkg_bytes(p_ai.read_bytes(), res["restore_map"], filename="utility.gpkg")
+        assert rest_live["mode"] == "live_sqlite_geometric_restore" and rest_live["vertices_restored"] == 2 and rest_live["tokens_restored"] >= 4
+        p_lr = Path(td) / "live_restored.gpkg"
+        p_lr.write_bytes(rest_live["restored_bytes"])
+        c3 = sqlite3.connect(str(p_lr))
+        bounds = c3.execute("SELECT min_x, min_y, max_x, max_y, srs_id FROM gpkg_contents WHERE table_name='manholes'").fetchone()
+        owner1 = c3.execute("SELECT owner_name, notes FROM manholes WHERE fid=1").fetchone()
+        ai_row = c3.execute("SELECT summary FROM ai_review").fetchone()
+        c3.close()
+        assert abs(bounds[0] - 551100.25) < 1e-6 and abs(bounds[1] - 4181200.50) < 1e-6 and bounds[4] == 26910
+        assert owner1[0] == "John Q. Landowner" and "jane.doe@apexcivil.com" in owner1[1] and "Apex Civil LLC" in owner1[1]
+        assert "Hydraulic capacity verified" in ai_row[0]
+
+        # End-to-end audit_file + restore_file on disk
+        p_cln, p_map, p_res = Path(td) / "clean.gpkg", Path(td) / "vault.json", Path(td) / "restored.gpkg"
+        p_cln.write_bytes(clean_gpkg)
+        assert audit_file(p_cln)["asset_type"] == "gpkg" and audit_file(p_cln)["clean"] is True
+        p_map.write_text(json.dumps(res["restore_map"]), encoding="utf-8")
+        rf = restore_file(p_cln, p_map, p_res)
+        assert rf["bit_exact_sha256_match"] is True and p_res.read_bytes() == raw_gpkg
+
+
 def test_package_zero_leak_18_rules() -> None:
     hits = []
     for p in PKG_ROOT.rglob("*"):
@@ -1172,6 +1328,8 @@ if __name__ == "__main__":
         test_local_reversible_llm_proxy_json_and_sse_streaming,
         test_lidar_las_reversible_scrub_and_restore,
         test_geotiff_raster_reversible_scrub_and_restore,
+        test_e57_terrestrial_lidar_reversible_scrub_and_restore,
+        test_geopackage_gpkg_reversible_scrub_and_restore,
         test_package_zero_leak_18_rules,
     ]
     for fn in tests:
