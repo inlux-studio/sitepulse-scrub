@@ -14,9 +14,11 @@ from .dxf_scrubber import scrub_dxf_file
 from .eval_runner import evaluate_predictions, load_jsonl, load_open_tasks, run_demo_benchmark
 from .exif_stripper import strip_jpeg_file
 from .geojson_scrubber import scrub_gis_file
+from .geotiff_scrubber import scrub_geotiff_file
 from .ifc_scrubber import scrub_ifc_file, scrub_ifc_text
 from .landxml_scrubber import scrub_landxml_file
 from .licensing import verify_license
+from .lidar_scrubber import scrub_las_file
 from .llm_proxy import create_reversible_proxy_server
 from .mcp_server import run_stdio_server
 from .restore_vault import (
@@ -182,6 +184,18 @@ def main(argv: list[str] | None = None) -> int:
     p_bcf.add_argument("-o", "--out", type=Path, required=True)
     p_bcf.add_argument("--policy", type=Path, default=None)
     p_bcf.add_argument("--restore-map", type=Path, default=None, help="Save local-only restore vault JSON for lossless BCF restore.")
+
+    # scrub-lidar
+    p_las = sub.add_parser("scrub-lidar", help="Zero-dependency O(1) ASPRS LiDAR (.las/.laz) coordinate, GUID, software & CRS VLR scrubber.")
+    p_las.add_argument("src", type=Path)
+    p_las.add_argument("-o", "--out", type=Path, required=True)
+    p_las.add_argument("--restore-map", type=Path, default=None, help="Save local-only restore vault JSON for bit-exact SHA-256 lossless LiDAR restore.")
+
+    # scrub-geotiff
+    p_tif = sub.add_parser("scrub-geotiff", help="Zero-dependency OGC GeoTIFF (.tif/.tiff) tiepoint, EPSG CRS, GPS IFD & camera metadata scrubber (0% pixel loss).")
+    p_tif.add_argument("src", type=Path)
+    p_tif.add_argument("-o", "--out", type=Path, required=True)
+    p_tif.add_argument("--restore-map", type=Path, default=None, help="Save local-only restore vault JSON for bit-exact SHA-256 lossless GeoTIFF restore.")
 
     # proxy
     p_prx = sub.add_parser("proxy", help="Start local 127.0.0.1 transparent reversible LLM privacy proxy (OpenAI / Anthropic / Claude Code / Cursor).")
@@ -368,6 +382,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "scrub-bcf":
             pol = load_policy(args.policy)
             res = scrub_bcf_file(args.src, args.out, policy=pol, reversible=bool(args.restore_map), restore_map_out=args.restore_map)
+            _dump({k: v for k, v in res.items() if k != "restore_map"})
+            return 0 if res["verified_clean"] else 2
+
+        if args.cmd == "scrub-lidar":
+            res = scrub_las_file(args.src, args.out, reversible=bool(args.restore_map), restore_map_out=args.restore_map)
+            _dump({k: v for k, v in res.items() if k != "restore_map"})
+            return 0 if res["verified_clean"] else 2
+
+        if args.cmd == "scrub-geotiff":
+            res = scrub_geotiff_file(args.src, args.out, reversible=bool(args.restore_map), restore_map_out=args.restore_map)
             _dump({k: v for k, v in res.items() if k != "restore_map"})
             return 0 if res["verified_clean"] else 2
 

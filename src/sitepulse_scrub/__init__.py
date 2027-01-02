@@ -7,7 +7,7 @@ native JSON-RPC 2.0 Model Context Protocol (MCP) stdio server.
 """
 from __future__ import annotations
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 __brand__ = "SitePulse by INLUX"
 
 from .bcf_scrubber import (
@@ -44,9 +44,23 @@ from .geojson_scrubber import (
     scrub_gis_text,
     scrub_kmz_bytes,
 )
+from .geotiff_scrubber import (
+    audit_geotiff_bytes,
+    is_tiff_bytes,
+    restore_geotiff_bytes,
+    scrub_geotiff_bytes,
+    scrub_geotiff_file,
+)
 from .ifc_scrubber import audit_ifc_text, scrub_ifc_file, scrub_ifc_text
 from .landxml_scrubber import audit_landxml_text, is_landxml_text, scrub_landxml_file, scrub_landxml_text
 from .licensing import LicenseStatus, verify_license
+from .lidar_scrubber import (
+    audit_las_bytes,
+    is_las_bytes,
+    restore_las_bytes,
+    scrub_las_bytes,
+    scrub_las_file,
+)
 from .llm_proxy import ReversibleProxyEngine, create_reversible_proxy_server
 from .restore_vault import (
     RESTORE_MAP_SCHEMA,
@@ -87,10 +101,12 @@ __all__ = [
     "audit_dbf_bytes",
     "audit_dxf_text",
     "audit_file",
+    "audit_geotiff_bytes",
     "audit_gis_text",
     "audit_ifc_text",
     "audit_kmz_bytes",
     "audit_landxml_text",
+    "audit_las_bytes",
     "audit_shapefile_zip_bytes",
     "audit_text_leaks",
     "create_reversible_proxy_server",
@@ -105,15 +121,19 @@ __all__ = [
     "is_kml_text",
     "is_kmz_bytes",
     "is_landxml_text",
+    "is_las_bytes",
     "is_shapefile_zip_bytes",
+    "is_tiff_bytes",
     "load_policy",
     "restore_bcf_zip_bytes",
     "restore_dxf_text",
     "restore_file",
+    "restore_geotiff_bytes",
     "restore_gis_text",
     "restore_ifc_text",
     "restore_kmz_bytes",
     "restore_landxml_text",
+    "restore_las_bytes",
     "restore_shapefile_zip_bytes",
     "restore_text",
     "scrub_bcf_file",
@@ -122,6 +142,8 @@ __all__ = [
     "scrub_dxf_file",
     "scrub_dxf_reversible",
     "scrub_dxf_text",
+    "scrub_geotiff_bytes",
+    "scrub_geotiff_file",
     "scrub_gis_file",
     "scrub_gis_reversible",
     "scrub_gis_text",
@@ -132,6 +154,8 @@ __all__ = [
     "scrub_landxml_file",
     "scrub_landxml_reversible",
     "scrub_landxml_text",
+    "scrub_las_bytes",
+    "scrub_las_file",
     "scrub_shapefile_file",
     "scrub_shapefile_zip_bytes",
     "scrub_text",

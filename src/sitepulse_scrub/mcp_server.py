@@ -18,6 +18,8 @@ from .cad_binary_audit import audit_cad_binary_file, inspect_cad_binary_bytes
 from .dxf_scrubber import scrub_dxf_file, scrub_dxf_text
 from .eval_runner import evaluate_predictions, load_open_tasks, run_demo_benchmark
 from .exif_stripper import strip_jpeg_file
+from .geotiff_scrubber import audit_geotiff_bytes, scrub_geotiff_file
+from .lidar_scrubber import audit_las_bytes, scrub_las_file
 from .geojson_scrubber import scrub_gis_file, scrub_gis_text
 from .ifc_scrubber import audit_ifc_text, scrub_ifc_file, scrub_ifc_text
 from .landxml_scrubber import scrub_landxml_file, scrub_landxml_text
@@ -374,6 +376,46 @@ MCP_TOOLS: list[dict[str, Any]] = [
         },
         "annotations": {"title": "Scrub buildingSMART BCF (.bcf/.bcfzip)", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
+    {
+        "name": "scrub_lidar_las",
+        "description": (
+            "Zero-dependency O(1) ASPRS LiDAR (.las / .laz v1.0-1.4) point cloud reversible privacy scrubber. "
+            "Shifts global X/Y offsets & bounding boxes to local (0,0) in <1ms keeping Z elevations and LASzip intact, "
+            "scrubs Project GUID, System Identifier, Generating Software, Creation Date & CRS projection VLRs, "
+            "and optionally emits a local-only restore vault for bit-exact SHA-256 lossless restore."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_path": {"type": "string", "description": "Path to local .las or .laz point cloud."},
+                "dst_path": {"type": "string", "description": "Output path for scrubbed .las/.laz point cloud."},
+                "reversible": {"type": "boolean", "default": False},
+                "restore_map_path": {"type": "string"},
+            },
+            "required": ["src_path"],
+        },
+        "annotations": {"title": "Scrub ASPRS LiDAR (.las/.laz)", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "scrub_geotiff_raster",
+        "description": (
+            "Zero-dependency OGC GeoTIFF (.tif / .tiff) drone orthophoto & DEM reversible privacy scrubber (0% pixel loss). "
+            "Shifts ModelTiepointTag (33922) / ModelTransformationTag (34264) world coordinates to local (0,0), "
+            "neutralizes EPSG GeoKeys & GeoAsciiParamsTag, strips GPS IFD, GDAL_METADATA, XMP & camera tags in-place, "
+            "and optionally emits a local-only restore vault for bit-exact SHA-256 lossless restore."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "src_path": {"type": "string", "description": "Path to local .tif or .tiff GeoTIFF."},
+                "dst_path": {"type": "string", "description": "Output path for scrubbed .tif/.tiff."},
+                "reversible": {"type": "boolean", "default": False},
+                "restore_map_path": {"type": "string"},
+            },
+            "required": ["src_path"],
+        },
+        "annotations": {"title": "Scrub OGC GeoTIFF (.tif/.tiff)", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
 ]
 
 
@@ -719,6 +761,32 @@ class SitePulseMCPHandler:
                 if not raw_m:
                     return self._wrap({"error": "Provide either src_path or markup_xml"}, is_error=True)
                 return self._wrap(scrub_bcf_markup_text(raw_m, policy=pol, reversible=bool(args.get("reversible", False))))
+
+            if name == "scrub_lidar_las":
+                src = str(args.get("src_path") or "")
+                if not src:
+                    return self._wrap({"error": "src_path is required"}, is_error=True)
+                dst = args.get("dst_path") or (src + ".clean.las")
+                res = scrub_las_file(
+                    src,
+                    dst,
+                    reversible=bool(args.get("reversible", False)) or bool(args.get("restore_map_path")),
+                    restore_map_out=args.get("restore_map_path"),
+                )
+                return self._wrap(res)
+
+            if name == "scrub_geotiff_raster":
+                src = str(args.get("src_path") or "")
+                if not src:
+                    return self._wrap({"error": "src_path is required"}, is_error=True)
+                dst = args.get("dst_path") or (src + ".clean.tif")
+                res = scrub_geotiff_file(
+                    src,
+                    dst,
+                    reversible=bool(args.get("reversible", False)) or bool(args.get("restore_map_path")),
+                    restore_map_out=args.get("restore_map_path"),
+                )
+                return self._wrap(res)
 
             if name == "eval_aec_benchmark":
                 action = str(args.get("action") or "list_tasks")

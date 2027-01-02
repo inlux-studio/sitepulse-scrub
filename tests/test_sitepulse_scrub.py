@@ -201,7 +201,7 @@ def test_eval_demo_and_mcp_stdio_subprocess() -> None:
     from sitepulse_scrub import __version__ as pkg_ver
     assert resps[0]["result"]["serverInfo"]["name"] == "sitepulse-guard-eval-mcp"
     assert resps[0]["result"]["serverInfo"]["version"] == pkg_ver
-    assert len(resps[1]["result"]["tools"]) == 16
+    assert len(resps[1]["result"]["tools"]) == 18
     assert resps[2]["result"]["structuredContent"]["verified_clean"] is True
     assert resps[3]["result"]["structuredContent"]["oracle_reference_score"] == 1.0
     # Unlicensed Pro call must return PRO_LICENSE_REQUIRED
@@ -997,6 +997,146 @@ def test_local_reversible_llm_proxy_json_and_sse_streaming() -> None:
             mock_srv.server_close()
 
 
+def test_lidar_las_reversible_scrub_and_restore() -> None:
+    import hashlib
+    import struct
+    from sitepulse_scrub.lidar_scrubber import audit_las_bytes, is_las_bytes, restore_las_bytes, scrub_las_bytes
+    from sitepulse_scrub.restore_vault import restore_file
+
+    # Build spec-compliant ASPRS LAS 1.2 binary with 2 points, Project GUID, System ID, Software & CRS WKT VLR
+    wkt = b'PROJCS["NAD83 / California zone 3 (ftUS)",GEOGCS["NAD83"],AUTHORITY["EPSG","2227"]]\x00'
+    vlr_hdr = struct.pack("<H16sHH32s", 0, b"LASF_Projection".ljust(16, b"\x00"), 2112, len(wkt), b"OGC WKT Coordinate System".ljust(32, b"\x00"))
+    hdr_size = 227
+    pt_offset = hdr_size + len(vlr_hdr) + len(wkt)
+    hdr = bytearray(hdr_size)
+    hdr[0:4] = b"LASF"
+    struct.pack_into("<HH", hdr, 4, 1, 0)
+    hdr[8:24] = bytes.fromhex("0123456789abcdef0123456789abcdef")
+    struct.pack_into("<BB", hdr, 24, 1, 2)
+    hdr[26:58] = b"Leica BLK360 Pier7".ljust(32, b"\x00")
+    hdr[58:90] = b"Pix4Dmapper Pro 4.9".ljust(32, b"\x00")
+    struct.pack_into("<HH", hdr, 90, 185, 2026)
+    struct.pack_into("<HII", hdr, 94, hdr_size, pt_offset, 1)
+    hdr[104] = 0
+    struct.pack_into("<HI", hdr, 105, 20, 2)
+    struct.pack_into("<ddd", hdr, 131, 0.001, 0.001, 0.001)
+    struct.pack_into("<ddd", hdr, 155, 551100.25, 4181200.50, 18.45)
+    struct.pack_into("<dddddd", hdr, 179, 551220.25, 551100.25, 4181245.50, 4181200.50, 25.10, 18.45)
+    pts = struct.pack("<iiiHBBBBH", 0, 0, 0, 100, 0, 2, 0, 0, 1) + struct.pack("<iiiHBBBBH", 120000, 45000, 6650, 120, 0, 2, 0, 0, 1)
+    raw_las = bytes(hdr) + vlr_hdr + wkt + pts
+
+    assert is_las_bytes(raw_las)
+    pre = audit_las_bytes(raw_las, filename="pier7_bridge.las")
+    assert pre["verified_clean"] is False and pre["finding_count"] >= 5, pre
+
+    res = scrub_las_bytes(raw_las, filename="pier7_bridge.las", reversible=True)
+    assert res["verified_clean"] is True and res["coordinate_shift_applied"] is True, res
+    clean_las = res["scrubbed_bytes"]
+    assert len(clean_las) == len(raw_las)
+    assert b"Leica" not in clean_las and b"Pix4D" not in clean_las and b"EPSG" not in clean_las
+    # Z elevation untouched, X/Y shifted to (0,0) preserving exact span (120.0m, 45.0m)
+    max_x, min_x, max_y, min_y, max_z, min_z = struct.unpack_from("<dddddd", clean_las, 179)
+    assert abs(min_x) < 1e-9 and abs(max_x - 120.0) < 1e-9 and abs(min_y) < 1e-9 and abs(max_y - 45.0) < 1e-9
+    assert abs(min_z - 18.45) < 1e-9 and abs(max_z - 25.10) < 1e-9
+
+    # Bit-for-bit SHA-256 lossless restore
+    rest = restore_las_bytes(clean_las, res["restore_map"], filename="pier7_bridge.las")
+    assert rest["bit_exact_sha256_match"] is True
+    assert rest["restored_bytes"] == raw_las and hashlib.sha256(rest["restored_bytes"]).hexdigest() == hashlib.sha256(raw_las).hexdigest()
+
+    with tempfile.TemporaryDirectory() as td:
+        p_raw, p_cln, p_map, p_res = Path(td) / "a.las", Path(td) / "b.las", Path(td) / "m.json", Path(td) / "c.las"
+        p_raw.write_bytes(raw_las)
+        assert audit_file(p_raw)["asset_type"] == "las" and audit_file(p_raw)["clean"] is False
+        p_cln.write_bytes(clean_las)
+        assert audit_file(p_cln)["clean"] is True
+        p_map.write_text(json.dumps(res["restore_map"]), encoding="utf-8")
+        rf = restore_file(p_cln, p_map, p_res)
+        assert rf["bit_exact_sha256_match"] is True and p_res.read_bytes() == raw_las
+
+
+def test_geotiff_raster_reversible_scrub_and_restore() -> None:
+    import struct
+    from sitepulse_scrub.geotiff_scrubber import audit_geotiff_bytes, is_tiff_bytes, restore_geotiff_bytes, scrub_geotiff_bytes
+    from sitepulse_scrub.restore_vault import restore_file
+
+    # Build minimal valid Classic Little-Endian GeoTIFF with Tiepoint, PixelScale, GeoKeyDir (EPSG:32610), GeoAscii, Software, Artist, GPS ptr
+    pixel_data = bytes([128] * 16)
+    tie_bytes = struct.pack("<6d", 0.0, 0.0, 0.0, 551100.25, 4181200.50, 18.45)
+    scale_bytes = struct.pack("<3d", 0.05, 0.05, 0.0)
+    geokeys = struct.pack("<12H", 1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 32610)
+    geoascii = b"WGS 84 / UTM zone 10N|\x00"
+    sw_bytes = b"DJI Terra Drone Mapping 4.1\x00"
+    art_bytes = b"jane.doe@apexcivil.com\x00"
+
+    num_entries = 10
+    ifd_off = 8
+    data_cursor = ifd_off + 2 + num_entries * 12 + 4
+    ext_blobs = bytearray()
+
+    def _alloc(b: bytes) -> int:
+        nonlocal data_cursor
+        off = data_cursor
+        ext_blobs.extend(b)
+        data_cursor += len(b)
+        if data_cursor % 2:
+            ext_blobs.append(0)
+            data_cursor += 1
+        return off
+
+    off_pix = _alloc(pixel_data)
+    off_sw = _alloc(sw_bytes)
+    off_art = _alloc(art_bytes)
+    off_scale = _alloc(scale_bytes)
+    off_tie = _alloc(tie_bytes)
+    off_gkey = _alloc(geokeys)
+    off_gasc = _alloc(geoascii)
+
+    entries_spec = [
+        (256, 4, 1, 4),                       # ImageWidth
+        (257, 4, 1, 4),                       # ImageLength
+        (273, 4, 1, off_pix),                 # StripOffsets
+        (305, 2, len(sw_bytes), off_sw),      # Software
+        (315, 2, len(art_bytes), off_art),    # Artist
+        (33550, 12, 3, off_scale),            # ModelPixelScaleTag
+        (33922, 12, 6, off_tie),              # ModelTiepointTag
+        (34735, 3, 12, off_gkey),             # GeoKeyDirectoryTag
+        (34737, 2, len(geoascii), off_gasc),  # GeoAsciiParamsTag
+        (34853, 4, 1, 9999),                  # GPSInfo IFD pointer
+    ]
+    ifd = bytearray(struct.pack("<H", len(entries_spec)))
+    for tag, ftype, cnt, val in entries_spec:
+        ifd.extend(struct.pack("<HHII", tag, ftype, cnt, val))
+    ifd.extend(struct.pack("<I", 0))
+    raw_tif = b"II" + struct.pack("<HI", 42, ifd_off) + bytes(ifd) + bytes(ext_blobs)
+
+    assert is_tiff_bytes(raw_tif)
+    pre = audit_geotiff_bytes(raw_tif, filename="drone_ortho.tif")
+    assert pre["verified_clean"] is False and pre["format"] == "geotiff" and pre["finding_count"] >= 5, pre
+
+    res = scrub_geotiff_bytes(raw_tif, filename="drone_ortho.tif", reversible=True)
+    assert res["verified_clean"] is True and res["coordinate_shift_applied"] is True, res
+    clean_tif = res["scrubbed_bytes"]
+    assert len(clean_tif) == len(raw_tif)
+    assert b"DJI Terra" not in clean_tif and b"jane.doe@apexcivil.com" not in clean_tif and b"UTM zone 10N" not in clean_tif
+    # Pixels and ModelPixelScaleTag untouched!
+    assert clean_tif[off_pix : off_pix + len(pixel_data)] == pixel_data
+    assert clean_tif[off_scale : off_scale + len(scale_bytes)] == scale_bytes
+
+    rest = restore_geotiff_bytes(clean_tif, res["restore_map"], filename="drone_ortho.tif")
+    assert rest["bit_exact_sha256_match"] is True and rest["restored_bytes"] == raw_tif
+
+    with tempfile.TemporaryDirectory() as td:
+        p_raw, p_cln, p_map, p_res = Path(td) / "a.tif", Path(td) / "b.tif", Path(td) / "m.json", Path(td) / "c.tif"
+        p_raw.write_bytes(raw_tif)
+        assert audit_file(p_raw)["asset_type"] == "geotiff" and audit_file(p_raw)["clean"] is False
+        p_cln.write_bytes(clean_tif)
+        assert audit_file(p_cln)["clean"] is True
+        p_map.write_text(json.dumps(res["restore_map"]), encoding="utf-8")
+        rf = restore_file(p_cln, p_map, p_res)
+        assert rf["bit_exact_sha256_match"] is True and p_res.read_bytes() == raw_tif
+
+
 def test_package_zero_leak_18_rules() -> None:
     hits = []
     for p in PKG_ROOT.rglob("*"):
@@ -1030,6 +1170,8 @@ if __name__ == "__main__":
         test_shapefile_binary_reversible_scrub_and_restore,
         test_bcf_bim_issues_reversible_scrub_and_restore,
         test_local_reversible_llm_proxy_json_and_sse_streaming,
+        test_lidar_las_reversible_scrub_and_restore,
+        test_geotiff_raster_reversible_scrub_and_restore,
         test_package_zero_leak_18_rules,
     ]
     for fn in tests:

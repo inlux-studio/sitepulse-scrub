@@ -371,20 +371,45 @@ def redact_cad_pdf(
                             py = max(8, int((by2 - by1) * 0.35))
                             canvas_pii_boxes.append(_clamp(bx1 - px, by1 - py, bx2 + px, by2 + py, w, h))
 
+            def _paint_architectural_redaction(img: Any, x1: int, y1: int, x2: int, y2: int) -> None:
+                # Swiss zero-trust drafting block: obsidian #111216 + subtle 20px diagonal hatch + 1px hairline border
+                cv2.rectangle(img, (x1, y1), (x2, y2), (22, 18, 17), thickness=-1)  # BGR for #111216
+                bw, bh = x2 - x1, y2 - y1
+                if bw >= 28 and bh >= 20:
+                    step = max(14, min(28, int(min(bw, bh) / 10)))
+                    for offset in range(-bh, bw, step):
+                        px1 = x1 + offset
+                        py1 = y1
+                        px2 = x1 + offset + bh
+                        py2 = y2
+                        # Clip segment to box
+                        if px1 < x1:
+                            py1 += (x1 - px1)
+                            px1 = x1
+                        if px2 > x2:
+                            py2 -= (px2 - x2)
+                            px2 = x2
+                        if px1 < x2 and px2 > x1 and py1 < y2 and py2 > y1:
+                            cv2.line(img, (int(px1), int(py1)), (int(px2), int(py2)), (36, 33, 31), 1, cv2.LINE_AA)
+                cv2.rectangle(img, (x1, y1), (x2, y2), (130, 117, 110), thickness=1)  # BGR hairline #6E7582
+
             for bx1, by1, bx2, by2 in title_boxes + seal_boxes + plot_stamp_boxes + canvas_pii_boxes:
-                cv2.rectangle(work, (bx1, by1), (bx2, by2), (20, 22, 27), thickness=-1)
+                _paint_architectural_redaction(work, bx1, by1, bx2, by2)
 
             if title_boxes:
                 tb = title_boxes[0]
                 if (tb[2] - tb[0]) >= 220 and (tb[3] - tb[1]) >= 40:
+                    banner_txt = pol.cad_banner_text
+                    if "Free" in banner_txt or "SitePulse Guard" in banner_txt:
+                        banner_txt = "[TITLE BLOCK REDACTED | ZERO-TEXT RASTER]"
                     cv2.putText(
                         work,
-                        pol.cad_banner_text,
-                        (tb[0] + 16, min(tb[3] - 16, tb[1] + 44)),
+                        banner_txt,
+                        (tb[0] + 18, min(tb[3] - 18, tb[1] + 40)),
                         cv2.FONT_HERSHEY_SIMPLEX,
-                        max(0.55, (tb[2] - tb[0]) / 1400.0),
-                        (215, 215, 220),
-                        2,
+                        max(0.50, min(0.78, (tb[2] - tb[0]) / 1350.0)),
+                        (242, 238, 236),
+                        1,
                         cv2.LINE_AA,
                     )
 

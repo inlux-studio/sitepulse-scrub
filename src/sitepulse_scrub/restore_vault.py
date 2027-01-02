@@ -1548,7 +1548,21 @@ def restore_file(
     ext = src.suffix.lower()
     raw_bytes = src.read_bytes()
 
-    if ext == ".kmz" or is_kmz_bytes(raw_bytes):
+    if ext in {".las", ".laz"} or rmap.get("format") in {"las", "laz"}:
+        from .lidar_scrubber import restore_las_bytes
+        fmap = (rmap.get("files") or {}).get(src.name) or rmap
+        res = restore_las_bytes(raw_bytes, fmap, filename=src.name)
+        dst.write_bytes(res["restored_bytes"])
+        out = dict(res)
+        out.pop("restored_bytes", None)
+    elif ext in {".tif", ".tiff"} or rmap.get("format") == "geotiff":
+        from .geotiff_scrubber import restore_geotiff_bytes
+        fmap = (rmap.get("files") or {}).get(src.name) or rmap
+        res = restore_geotiff_bytes(raw_bytes, fmap, filename=src.name)
+        dst.write_bytes(res["restored_bytes"])
+        out = dict(res)
+        out.pop("restored_bytes", None)
+    elif ext == ".kmz" or is_kmz_bytes(raw_bytes):
         res = restore_kmz_bytes(raw_bytes, rmap, filename=src.name)
         dst.write_bytes(res["restored_kmz_bytes"])
         out = dict(res)
