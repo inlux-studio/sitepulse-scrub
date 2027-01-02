@@ -61,9 +61,27 @@ def _detect_protruding_seals(bgr: Any, cv2: Any, np: Any) -> list[list[int]]:
         x, y, cw, ch = cv2.boundingRect(c)
         if cw >= 35 and ch >= 35 and cw <= w * 0.30 and ch <= h * 0.25:
             ar = cw / float(ch)
-            if 0.45 <= ar <= 2.4 and ((y + ch) > h * 0.74 or (x + cw) > w * 0.84):
+            # Filter out thin red/blue perimeter border frames or sparse scan dust via ink density check
+            patch_fill = float((roi_mask[y : y + ch, x : x + cw] > 0).mean())
+            if 0.45 <= ar <= 2.4 and patch_fill >= 0.08 and ((y + ch) > h * 0.74 or (x + cw) > w * 0.84):
                 boxes.append(_clamp(x - 16, y - 16, x + cw + 16, y + ch + 16, w, h))
-    return boxes
+
+    # Merge overlapping or adjacent stamp fragments so multi-part seals emit 1 clean box (never 30+ fragments)
+    merged: list[list[int]] = []
+    pad = max(14, int(min(w, h) * 0.012))
+    for b in sorted(boxes, key=lambda r: (r[0], r[1])):
+        did_merge = False
+        for m in merged:
+            if not (b[2] + pad < m[0] or b[0] - pad > m[2] or b[3] + pad < m[1] or b[1] - pad > m[3]):
+                m[0] = min(m[0], b[0])
+                m[1] = min(m[1], b[1])
+                m[2] = max(m[2], b[2])
+                m[3] = max(m[3], b[3])
+                did_merge = True
+                break
+        if not did_merge:
+            merged.append(list(b))
+    return merged[:12]
 
 
 def _detect_monochrome_perimeter_seals(bgr: Any, cv2: Any, np: Any) -> list[list[int]]:
@@ -178,9 +196,17 @@ def redact_cad_pdf(
     allow_network: bool = True,
     jpeg_quality: int = 88,
     output_format: str = "png",
-    use_ocr: bool = False,
+    use_ocr: bool | None = None,
+    ocr_mode: str = "auto",
 ) -> dict[str, Any]:
-    """Deep-redact a CAD PDF into a zero-metadata, zero-text-layer raster PDF (Pro feature)."""
+    """Deep-redact a CAD PDF into a zero-metadata, zero-text-layer raster PDF (Pro feature).
+
+    `ocr_mode`:
+      - `"auto"` (default when `use_ocr` is omitted): automatically invokes RapidOCR on scanned /
+        SHX-vectorized sheets (<40 embedded vector words) when `rapidocr-onnxruntime` is installed.
+      - `"always"` (or `use_ocr=True`): runs RapidOCR on every sheet.
+      - `"off"` (or `use_ocr=False`): disables raster OCR.
+    """
     lic = require_entitlement("redact_cad", license_key, allow_network=allow_network)
     try:
         import cv2  # type: ignore
@@ -192,7 +218,8 @@ def redact_cad_pdf(
         from PIL import Image  # type: ignore
     except ImportError as exc:
         raise RuntimeError(
-            "CAD PDF redaction requires the `[cad]` extra: `pip install sitepulse-scrub[cad]`"
+            "CAD PDF redaction requires the `[cad]` extra. Run:\n"
+            '  pip install "sitepulse-scrub[cad]" && sitepulse-scrub doctor'
         ) from exc
 
     pol = policy or ScrubPolicy()
@@ -207,14 +234,32 @@ def redact_cad_pdf(
     if not src.is_file():
         raise FileNotFoundError(f"CAD PDF not found: {src}")
 
+    eff_ocr_mode = (
+        "always"
+        if use_ocr is True
+        else ("off" if use_ocr is False else str(ocr_mode or "auto").strip().lower())
+    )
+    if eff_ocr_mode not in {"auto", "always", "off"}:
+        eff_ocr_mode = "auto"
+
     ocr_engine = None
-    if use_ocr:
+    ocr_init_attempted = False
+
+    def _get_ocr_engine() -> Any:
+        nonlocal ocr_engine, ocr_init_attempted
+        if ocr_init_attempted:
+            return ocr_engine
+        ocr_init_attempted = True
         try:
             from rapidocr_onnxruntime import RapidOCR  # type: ignore
 
             ocr_engine = RapidOCR(det_box_thresh=0.35, det_unclip_ratio=1.8)
         except ImportError:
             ocr_engine = None
+        return ocr_engine
+
+    if eff_ocr_mode == "always":
+        _get_ocr_engine()
 
     in_doc = fitz.open(str(src))
     out_doc = fitz.open()
@@ -236,7 +281,7 @@ def redact_cad_pdf(
             try:
                 words = page.get_text("words") or []
                 raw_vector_words = len(words)
-                if raw_vector_words == 0:
+                if raw_vector_words < 40:
                     scanned_pages_detected.append(page_idx + 1)
                 for wx0, wy0, wx1, wy1, wtxt, *_ in words:
                     wt = str(wtxt or "").strip()
@@ -361,26 +406,35 @@ def redact_cad_pdf(
                 for vx1, vy1, vx2, vy2 in vector_boxes
             ]
 
-            if ocr_engine is not None:
+            should_run_ocr = (
+                eff_ocr_mode == "always"
+                or (eff_ocr_mode == "auto" and raw_vector_words < 40)
+            )
+            page_ocr_engine = _get_ocr_engine() if should_run_ocr else None
+            page_ocr_boxes = 0
+            if page_ocr_engine is not None:
                 ocr_scale = min(1.0, 2200.0 / float(max(w, h)))
                 inp = (
                     cv2.resize(bgr, (int(w * ocr_scale), int(h * ocr_scale)), interpolation=cv2.INTER_AREA)
                     if ocr_scale < 1.0
                     else bgr
                 )
-                ocr_res, _ = ocr_engine(inp)
+                ocr_res, _ = page_ocr_engine(inp)
                 if ocr_res:
                     for poly, txt, conf in ocr_res:
-                        if conf < 0.40:
+                        if conf < 0.35:
                             continue
                         t = str(txt or "").strip()
+                        if not t:
+                            continue
                         if any(k in t.lower() for k in kw_lower) or any(rx.search(t) for _, rx, _ in text_rules):
                             xs = [pt[0] / ocr_scale for pt in poly]
                             ys = [pt[1] / ocr_scale for pt in poly]
                             bx1, by1, bx2, by2 = min(xs), min(ys), max(xs), max(ys)
-                            px = max(12, int((bx2 - bx1) * 0.15))
-                            py = max(8, int((by2 - by1) * 0.35))
+                            px = max(14, int((bx2 - bx1) * 0.16))
+                            py = max(10, int((by2 - by1) * 0.38))
                             canvas_pii_boxes.append(_clamp(bx1 - px, by1 - py, bx2 + px, by2 + py, w, h))
+                            page_ocr_boxes += 1
 
             def _paint_architectural_redaction(img: Any, x1: int, y1: int, x2: int, y2: int) -> None:
                 # Swiss zero-trust drafting block: obsidian #111216 + subtle 20px diagonal hatch + 1px hairline border
@@ -430,8 +484,8 @@ def redact_cad_pdf(
             if fmt_clean == "jpeg":
                 Image.fromarray(out_rgb).save(buf, format="JPEG", quality=jpeg_quality, optimize=True)
             else:
-                # Lossless Sharp CAD Blueprint PNG (0 JPEG mosquito noise on thin rebar callouts & dimension lines)
-                Image.fromarray(out_rgb).save(buf, format="PNG", optimize=True, compress_level=6)
+                # Lossless Sharp CAD Blueprint PNG (fast compress_level=4, 0 JPEG mosquito noise on rebar callouts)
+                Image.fromarray(out_rgb).save(buf, format="PNG", compress_level=4)
             # Preserve EXACT original physical page dimensions (points) so engineering print scale stays 100% true!
             pw, ph = float(rect.width), float(rect.height)
             pg = out_doc.new_page(width=pw, height=ph)
@@ -445,6 +499,7 @@ def redact_cad_pdf(
                 "seals_redacted": len(seal_boxes),
                 "plot_stamps_redacted": len(plot_stamp_boxes),
                 "canvas_pii_redacted": len(canvas_pii_boxes),
+                "ocr_boxes_redacted": page_ocr_boxes,
             })
 
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -460,8 +515,8 @@ def redact_cad_pdf(
 
     post_check = inspect_pdf_binary(dst.read_bytes())
     ocr_warning = (
-        f"Detected {len(scanned_pages_detected)} scanned raster page(s) with 0 embedded vector text ({scanned_pages_detected}). "
-        "Re-run with `--ocr` (requires `rapidocr-onnxruntime`) or verify custom template zones to ensure mid-canvas owner text is covered."
+        f"Detected {len(scanned_pages_detected)} scanned/low-text page(s) ({scanned_pages_detected}) but RapidOCR is not installed. "
+        'Install OCR support via `pip install "sitepulse-scrub[all]"` (or use Browser Studio Local Scan OCR) so pixel-only owner text is redacted.'
         if (scanned_pages_detected and ocr_engine is None)
         else ""
     )
@@ -474,6 +529,7 @@ def redact_cad_pdf(
         "custom_template_applied": bool(pol.cad_custom_zones),
         "pages_processed": len(page_stats),
         "scanned_pages_detected": scanned_pages_detected,
+        "ocr_mode": eff_ocr_mode,
         "ocr_used": ocr_engine is not None,
         "ocr_recommendation": ocr_warning,
         "page_stats": page_stats,

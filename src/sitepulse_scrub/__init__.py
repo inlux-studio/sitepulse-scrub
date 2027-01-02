@@ -7,7 +7,7 @@ native JSON-RPC 2.0 Model Context Protocol (MCP) stdio server.
 """
 from __future__ import annotations
 
-__version__ = "0.12.0"
+__version__ = "0.13.0"
 __brand__ = "SitePulse by INLUX"
 
 from .bcf_scrubber import (
@@ -119,6 +119,7 @@ from .shapefile_scrubber import (
     scrub_shapefile_zip_bytes,
 )
 from .text_scrubber import audit_text_leaks, scrub_text
+from .watch_folder import process_watch_folder_once, run_environment_doctor, watch_folder_loop
 from .xodr_scrubber import (
     audit_xodr_text,
     is_xodr_text,
@@ -172,7 +173,10 @@ __all__ = [
     "is_tiff_bytes",
     "is_xodr_text",
     "load_policy",
+    "process_watch_folder_once",
     "refresh_license_key",
+    "run_environment_doctor",
+    "watch_folder_loop",
     "restore_bcf_zip_bytes",
     "restore_citygml_text",
     "restore_dxf_text",

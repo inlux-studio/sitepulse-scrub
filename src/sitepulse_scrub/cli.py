@@ -45,6 +45,7 @@ from .restore_vault import (
 from .rules import CAD_LAYOUT_PRESETS, load_policy, sample_policy_template
 from .shapefile_scrubber import scrub_shapefile_file
 from .text_scrubber import scrub_text, scrub_text_file
+from .watch_folder import run_environment_doctor, watch_folder_loop
 from .xodr_scrubber import scrub_xodr_file
 
 
@@ -138,15 +139,35 @@ def main(argv: list[str] | None = None) -> int:
     p_cbin.add_argument("--out", type=Path, default=None)
 
     # redact-cad (Pro)
-    p_cad = sub.add_parser("redact-cad", help="[Pro] Deep-redact a CAD PDF (title block + PE seals + 0-text raster rebuild).")
+    p_cad = sub.add_parser("redact-cad", help="[Pro] Deep-redact a CAD PDF (title block + PE seals + auto scanned OCR + 0-text raster rebuild).")
     p_cad.add_argument("src", type=Path)
     p_cad.add_argument("-o", "--out", type=Path, required=True)
     p_cad.add_argument("--preset", choices=sorted(CAD_LAYOUT_PRESETS.keys()), default="iso-19650")
     p_cad.add_argument("--policy", type=Path, default=None)
     p_cad.add_argument("--template", type=Path, default=None, help="Reusable company title-block template (.spg-template.json).")
     p_cad.add_argument("--format", dest="output_format", choices=["png", "jpeg"], default="png", help="Output raster encoding: 'png' (lossless sharp CAD linework, default) or 'jpeg' (compact).")
-    p_cad.add_argument("--ocr", action="store_true")
+    p_cad.add_argument("--ocr", action="store_true", help="Force RapidOCR on all pages (alias for --ocr-mode always).")
+    p_cad.add_argument("--ocr-mode", choices=["auto", "always", "off"], default="auto", help="OCR strategy: 'auto' (default: auto-runs on scanned <40-word sheets), 'always', or 'off'.")
     p_cad.add_argument("--license-key", default=None)
+
+    # doctor
+    p_doc = sub.add_parser("doctor", help="Check local dependencies (CAD PDF, OCR, bundled YuNet DNN) and license readiness.")
+    p_doc.add_argument("--license-key", default=None)
+    p_doc.add_argument("--online", action="store_true", help="Also verify/refresh license key online.")
+
+    # watch (Zero-Code Drop-Folder Auto-Scrubber)
+    p_wtc = sub.add_parser("watch", help="Zero-code drop-folder auto-scrubber daemon: drop raw CAD/BIM/GIS/photo files into in_dir -> clean 0-leak outputs appear in out_dir.")
+    p_wtc.add_argument("in_dir", type=Path, help="Input drop folder watched for new/modified files.")
+    p_wtc.add_argument("-o", "--out-dir", type=Path, required=True, help="Output folder for 0-leak cleaned files.")
+    p_wtc.add_argument("--policy", type=Path, default=None)
+    p_wtc.add_argument("--vault", type=Path, default=None, help="Optional Persistent Project Vault JSON (stored outside out-dir).")
+    p_wtc.add_argument("--restore-dir", type=Path, default=None, help="Optional local-only folder outside out-dir for per-file restore maps.")
+    p_wtc.add_argument("--redact-cad", action="store_true", help="[Pro] Deep-redact dropped CAD PDFs.")
+    p_wtc.add_argument("--redact-photos", action="store_true", help="[Pro] Visually redact faces & signboards in dropped photos.")
+    p_wtc.add_argument("--ocr-mode", choices=["auto", "always", "off"], default="auto")
+    p_wtc.add_argument("--interval", type=float, default=2.0, help="Polling interval in seconds (default 2.0).")
+    p_wtc.add_argument("--once", action="store_true", help="Run a single pass and exit (ideal for CI/cron).")
+    p_wtc.add_argument("--license-key", default=None)
 
     # redact-photo (Pro)
     p_pho = sub.add_parser("redact-photo", help="[Pro] Visually redact faces & signboards in a construction site photo.")
@@ -640,17 +661,41 @@ def main(argv: list[str] | None = None) -> int:
             _dump({"ok": True, "overall_zero_leak_passed": rep["overall_zero_leak_passed"], **meta})
             return 0 if rep["overall_zero_leak_passed"] else 2
 
+        if args.cmd == "doctor":
+            _dump(run_environment_doctor(license_key=args.license_key, allow_network=args.online))
+            return 0
+
+        if args.cmd == "watch":
+            pol = load_policy(args.policy)
+            res = watch_folder_loop(
+                args.in_dir,
+                args.out_dir,
+                policy=pol,
+                vault_path=args.vault,
+                restore_dir=args.restore_dir,
+                license_key=args.license_key,
+                redact_cad=args.redact_cad,
+                redact_photos=args.redact_photos,
+                ocr_mode=args.ocr_mode,
+                interval_sec=args.interval,
+                once=args.once,
+            )
+            if args.once:
+                _dump(res)
+            return 0 if res.get("ok", True) else 2
+
         if args.cmd == "redact-cad":
             from .cad_redactor import redact_cad_pdf
 
             pol = load_policy(args.policy, preset=args.preset, template_path=args.template)
+            eff_mode = "always" if args.ocr else args.ocr_mode
             res = redact_cad_pdf(
                 args.src,
                 args.out,
                 policy=pol,
                 template_path=args.template,
                 license_key=args.license_key,
-                use_ocr=args.ocr,
+                ocr_mode=eff_mode,
                 output_format=args.output_format,
             )
             _dump(res)

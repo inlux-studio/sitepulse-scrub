@@ -183,7 +183,8 @@ def redact_site_photo(
         from PIL import Image, ImageOps  # type: ignore
     except ImportError as exc:
         raise RuntimeError(
-            "Visual site-photo redaction requires `[vision]` extra: `pip install sitepulse-scrub[vision]`"
+            "Visual site-photo redaction requires `[cad]` or `[vision]` extra. Run:\n"
+            '  pip install "sitepulse-scrub[cad]" && sitepulse-scrub doctor'
         ) from exc
 
     _ = policy or ScrubPolicy()

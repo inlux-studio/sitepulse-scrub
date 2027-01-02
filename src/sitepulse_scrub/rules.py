@@ -40,10 +40,15 @@ CAD_LAYOUT_PRESETS: dict[str, dict[str, list[list[float]]]] = {
 DEFAULT_SENSITIVE_TEXT_RULES: list[tuple[str, str, str]] = [
     # Contacts & identity
     ("email", r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", "[EMAIL]"),
-    # Requires '+' country code, '(area)' parens, or '-' hyphens so bare numeric triplets (TIN faces / CAD dims) never false-positive
+    # Covers US, EU & APAC landlines (including single-hyphen 02-27208889, full-width （02）2720-8889, and TEL:/FAX: labels)
+    # while never matching bare engineering codes (e.g. PCC 0331012002) or TIN numeric triplets!
     (
         "phone_intl",
-        r"(?<!\d)(?:\+\d{1,3}[\s\-]+(?:\(\d{2,4}\)|\d{1,4})[\s\-]\d{3,4}[\s\-]\d{3,4}|\(\d{2,4}\)[\s\-]?\d{3,4}[\s\-]\d{3,4}|\d{2,4}\-\d{3,4}\-\d{3,4})(?!\d)",
+        r"(?<!\d)(?:\+\d{1,3}[\s\-]+(?:\(\d{1,4}\)|\d{1,4})[\s\-]?\d{3,4}[\s\-]?\d{3,4}|"
+        r"[\(\uFF08]0?\d{1,4}[\)\uFF09][\s\-]?\d{3,4}[\s\-]?\d{3,4}|"
+        r"0\d{1,3}\-\d{6,8}|"
+        r"\d{2,4}\-\d{3,4}\-\d{3,4})(?!\d)"
+        r"|(?:TEL|FAX|\u96fb\u8a71|\u50b3\u771f)\s*[:\uff1a]?\s*(?:\+?\d[\d\s\-()]{7,18}\d)",
         "[PHONE]",
     ),
     ("phone_mobile_10", r"(?<!\d)09\d{2}[\-\s]?\d{3}[\-\s]?\d{3}(?!\d)", "[PHONE]"),
@@ -135,11 +140,13 @@ DEFAULT_CAD_KEYWORDS: list[str] = [
     "sheet title", "tel:", "fax:", "e-mail", "email", "confidential", "proprietary",
     "pe seal", "license no", "stamp", "signature", "date issued",
     "plot date", "plot time", "file name", "drawing file", "plotted by",
-    # Multilingual DE / JP / ZH generic CAD title-block anchors
+    # Multilingual DE / JP / ZH generic CAD title-block & org anchors
     "bauherr", "auftraggeber", "gezeichnet", "gepr\u00fcft", "freigegeben", "projekt-nr",
     "\u696d\u4e3b", "\u4e3b\u8fa6\u6a5f\u95dc", "\u627f\u652c\u5ee0\u5546", "\u76e3\u9020\u55ae\u4f4d",
     "\u8a2d\u8a08\u55ae\u4f4d", "\u6280\u5e2b\u7c3d\u8b49", "\u5de5\u7a0b\u540d\u7a31", "\u5951\u7d04\u7de8\u865f",
-    "\u767a\u6ce8\u8005", "\u65bd\u5de5\u8005", "\u8a2d\u8a08\u8005",
+    "\u5de5\u7a0b\u9867\u554f", "\u80a1\u4efd\u6709\u9650\u516c\u53f8", "\u71df\u9020\u6709\u9650\u516c\u53f8",
+    "\u6280\u5e2b\u4e8b\u52d9\u6240", "\u5efa\u7bc9\u5e2b\u4e8b\u52d9\u6240", "\u96fb\u8a71", "\u50b3\u771f",
+    "\u767a\u6ce8\u8005", "\u65bd\u5de5\u8005", "\u8a2d\u8a08\u8005", "\u682a\u5f0f\u4f1a\u793e",
 ]
 
 

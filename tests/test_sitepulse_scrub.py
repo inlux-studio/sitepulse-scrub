@@ -1782,6 +1782,52 @@ def test_v012_yunet_bundled_model_present() -> None:
         pass
 
 
+def test_v013_doctor_watch_folder_and_apac_phones() -> None:
+    """Verify v0.13.0 `doctor`, `watch --once` drop-folder auto-scrubber & single-hyphen APAC/EU landlines."""
+    from sitepulse_scrub.cli import main as cli_main
+    from sitepulse_scrub.text_scrubber import scrub_text
+    from sitepulse_scrub.watch_folder import process_watch_folder_once, run_environment_doctor
+
+    # 1. Single-hyphen APAC/EU landlines & full-width parens scrubbed WITHOUT touching bare PCC BOQ item codes!
+    txt = "TEL: 02-27208889 | FAX: （04）2228-9111 | Mobile: 0912-345-678 | PCC Item: 0331012002"
+    sc = scrub_text(txt)
+    assert "27208889" not in sc["scrubbed_text"] and "2228-9111" not in sc["scrubbed_text"], sc
+    assert "0912-345-678" not in sc["scrubbed_text"], sc
+    assert "0331012002" in sc["scrubbed_text"], f"Bare PCC item code must NOT be false-positive redacted: {sc}"
+
+    # 2. `doctor` returns clean actionable diagnostics
+    doc = run_environment_doctor(allow_network=False)
+    assert doc["ok"] is True and doc["version"] == "0.13.0"
+    assert "core_17_format_engine" in doc["capabilities"] and "site_photo_yunet_dnn" in doc["capabilities"]
+    assert cli_main(["doctor"]) == 0
+
+    # 3. `watch --once` scrubs dropped multi-format files & skips unchanged SHA-256 on second pass
+    with tempfile.TemporaryDirectory(prefix="sp_watch_v013_") as td:
+        in_d = Path(td) / "01_Raw_To_AI"
+        out_d = Path(td) / "02_Clean_For_AI"
+        rm_d = Path(td) / "03_Local_RestoreMaps"
+        in_d.mkdir()
+        (in_d / "rfi_note.txt").write_text("Contact PE jane@apexcivil.com at 02-27208889.", encoding="utf-8")
+        (in_d / "site.geojson").write_text(
+            json.dumps({
+                "type": "FeatureCollection",
+                "features": [{
+                    "type": "Feature",
+                    "properties": {"owner": "Apex Civil LLC"},
+                    "geometry": {"type": "Point", "coordinates": [121.5654, 25.0330]},
+                }],
+            }),
+            encoding="utf-8",
+        )
+        r1 = process_watch_folder_once(in_d, out_d, restore_dir=rm_d, allow_network=False)
+        assert r1["ok"] is True and r1["processed_count"] == 2 and r1["error_count"] == 0, r1
+        assert "27208889" not in (out_d / "rfi_note.txt").read_text(encoding="utf-8")
+        assert "Apex Civil" not in (out_d / "site.geojson").read_text(encoding="utf-8")
+        # Second pass skips unchanged files
+        r2 = process_watch_folder_once(in_d, out_d, restore_dir=rm_d, allow_network=False)
+        assert r2["processed_count"] == 0 and r2["skipped_unchanged"] == 2, r2
+
+
 def test_package_zero_leak_18_rules() -> None:
     hits = []
     for p in PKG_ROOT.rglob("*"):
@@ -1828,6 +1874,7 @@ if __name__ == "__main__":
         test_v012_multilingual_pdf_certificates_zero_qmark,
         test_v012_subscription_renewal_refresh_and_cli,
         test_v012_yunet_bundled_model_present,
+        test_v013_doctor_watch_folder_and_apac_phones,
         test_package_zero_leak_18_rules,
     ]
     for fn in tests:
